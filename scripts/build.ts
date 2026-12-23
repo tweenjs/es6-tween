@@ -3,7 +3,8 @@
  * Builds the packages of the workspace.
  *
  * For every package:
- * - `dist/`: ES modules and their declarations, emitted by `tsc`
+ * - `dist/`: ES modules and their declarations, emitted by `tsc` (incremental:
+ *   its output and build info stay in `node_modules/.cache/es6-tween-build`)
  * - the script-tag bundle named by the `cdn` field of its `package.json`:
  *   a minified IIFE made with `Bun.build` (the core also gets the readable
  *   `bundled/Tween.js`)
@@ -14,9 +15,8 @@
  * bun run scripts/build.ts es6-tween       # only the named packages
  * ```
  */
-import { cp, mkdir, readdir, rm } from 'node:fs/promises';
+import { mkdir, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
-import type { BunPlugin } from 'bun';
 
 /** The fields of a `package.json` the build reads. */
 interface PackageManifest {
@@ -43,6 +43,18 @@ interface Package {
 const root = path.join(import.meta.dirname, '..');
 const packagesRoot = path.join(root, 'packages');
 const buildRoot = path.join(root, '.build');
+/**
+ * Output of `tsc`, kept between builds with its incremental build info
+ * (`outDir` and `tsBuildInfoFile` of `tsconfig.build.json`): `tsc` then
+ * re-checks and re-emits only what changed. Deleting the directory deletes
+ * both, so the build info never describes outputs that are gone.
+ */
+const compiledRoot = path.join(root, 'node_modules/.cache/es6-tween-build');
+
+/** Compiled module or declaration: its source is the same path in `.ts`. */
+const COMPILED_FILE = /(\.d\.ts|\.js)$/;
+/** Every compiled module and declaration under a directory. */
+const COMPILED_GLOB = new Bun.Glob('**/*.{js,d.ts}');
 
 /** Name of the core package, and of the global its bundle defines. */
 const CORE = 'es6-tween';
@@ -63,22 +75,24 @@ const GLOBALS: Record<string, string> = {
 };
 
 /**
- * In script-tag bundles, `import ... from 'es6-tween'` reads the `TWEEN`
- * global defined by the bundle of the core instead of inlining a copy.
+ * In script-tag bundles of plug-ins, `import ... from 'es6-tween'` reads the
+ * `TWEEN` global defined by the bundle of the core instead of inlining a
+ * copy. The core is marked external, so the bundler reads its members as
+ * plain properties of the object returned by `require('es6-tween')` (no
+ * CommonJS interop copy with one bound getter per member, which V8 cannot
+ * inline). The bundle is then wrapped in a function whose `require`
+ * parameter returns the global, read once when the bundle runs. A missing
+ * global reads as an empty object, as the interop copy of `undefined` did.
+ *
+ * @param code - Output of the bundler
+ * @returns The bundle reading the core from the global
  */
-const coreAsGlobal: BunPlugin = {
-  name: 'es6-tween-as-global',
-  setup(build): void {
-    build.onResolve({ filter: /^es6-tween$/ }, () => ({
-      path: CORE,
-      namespace: 'core-global'
-    }));
-    build.onLoad({ filter: /.*/, namespace: 'core-global' }, () => ({
-      contents: `module.exports = globalThis.${CORE_GLOBAL};`,
-      loader: 'js'
-    }));
+function readCoreFromGlobal(code: string): string {
+  if (!code.includes(JSON.stringify(CORE))) {
+    return code;
   }
-};
+  return `(function(require){${code.trimEnd()}})(function(){return globalThis.${CORE_GLOBAL}??{}});\n`;
+}
 
 /**
  * Reads the packages of the workspace.
@@ -111,10 +125,11 @@ async function readPackages(only: string[]): Promise<Package[]> {
 }
 
 /**
- * Emits the modules and declarations of every package to `.build/`.
+ * Runs `tsc` on `tsconfig.build.json`.
+ *
+ * @returns Nothing; throws when `tsc` reports errors
  */
-async function compile(): Promise<void> {
-  await rm(buildRoot, { recursive: true, force: true });
+async function runTsc(): Promise<void> {
   const tsc = Bun.spawn(
     [path.join(root, 'node_modules/.bin/tsc'), '-p', 'tsconfig.build.json'],
     { cwd: root, stdout: 'inherit', stderr: 'inherit' }
@@ -125,25 +140,137 @@ async function compile(): Promise<void> {
 }
 
 /**
+ * Tells whether the compiled entry module and declarations of every package
+ * are present. They can be missing while the build info says they are up to
+ * date when files were deleted from the output by hand.
+ *
+ * @param packages - Packages to check
+ * @returns `true` when every entry was emitted
+ */
+async function entriesCompiled(packages: Package[]): Promise<boolean> {
+  for (const pkg of packages) {
+    const entry = path.join(compiledRoot, pkg.dir, pkg.entry);
+    for (const file of [
+      entry.replace(/\.ts$/, '.js'),
+      entry.replace(/\.ts$/, '.d.ts')
+    ]) {
+      if (!(await Bun.file(file).exists())) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/**
+ * Emits the modules and declarations of every package to the compile
+ * cache. When an entry is missing from it, the cache is emptied and
+ * everything is compiled again.
+ *
+ * @param packages - Packages whose outputs must be present
+ */
+async function compile(packages: Package[]): Promise<void> {
+  await runTsc();
+  if (!(await entriesCompiled(packages))) {
+    await rm(compiledRoot, { recursive: true, force: true });
+    await runTsc();
+  }
+}
+
+/**
  * Copies the compiled modules of a package to its `dist/`. The directory of
- * the entry module becomes the root of `dist/`.
+ * the entry module becomes the root of `dist/`. Outputs whose source no
+ * longer exists (left in the compile cache by an earlier build) are skipped.
+ * Every file is read and written once, all of them concurrently, with the
+ * `.ts` specifiers of declarations rewritten on the way.
  *
  * @param pkg - Package to copy
  */
 async function writeDist(pkg: Package): Promise<void> {
   const dist = path.join(pkg.root, 'dist');
+  const compiled = path.join(compiledRoot, pkg.dir, path.dirname(pkg.entry));
+  const sources = path.join(pkg.root, path.dirname(pkg.entry));
   await rm(dist, { recursive: true, force: true });
-  await cp(path.join(buildRoot, pkg.dir, path.dirname(pkg.entry)), dist, {
-    recursive: true
-  });
-  // `tsc` rewrites `./x.ts` to `./x.js` in modules but not in declarations
-  for (const file of await readdir(dist, { recursive: true })) {
-    if (file.endsWith('.d.ts')) {
-      const declaration = path.join(dist, file);
-      const text = await Bun.file(declaration).text();
-      await Bun.write(declaration, text.replace(TS_SPECIFIER, '$1.js$2'));
-    }
+  const copies: Promise<void>[] = [];
+  for await (const file of COMPILED_GLOB.scan({ cwd: compiled })) {
+    copies.push(copyCompiled(file, compiled, sources, dist));
   }
+  await Promise.all(copies);
+}
+
+/**
+ * Copies one compiled file to `dist/` when its source still exists.
+ * `tsc` rewrites `./x.ts` to `./x.js` in modules but not in declarations:
+ * declarations are rewritten here.
+ *
+ * @param file - Path of the file, relative to `compiled`
+ * @param compiled - Directory of the compiled files
+ * @param sources - Directory of the sources
+ * @param dist - Directory to write to
+ */
+async function copyCompiled(
+  file: string,
+  compiled: string,
+  sources: string,
+  dist: string
+): Promise<void> {
+  const source = path.join(sources, file).replace(COMPILED_FILE, '.ts');
+  if (!(await Bun.file(source).exists())) {
+    return;
+  }
+  const text = await Bun.file(path.join(compiled, file)).text();
+  await Bun.write(
+    path.join(dist, file),
+    file.endsWith('.d.ts') ? text.replace(TS_SPECIFIER, '$1.js$2') : text
+  );
+}
+
+/** Statement re-exporting every export of another module. */
+const EXPORT_STAR = /^\s*export\s*\*\s*from/m;
+
+/**
+ * Lists the value exports of an entry module, sorted in code-unit order:
+ * the order of the members of its module namespace object.
+ *
+ * @param entryFile - Absolute path of the entry module
+ * @returns The export names, or `undefined` when the module re-exports
+ *   another module with `export *` (its names cannot be read from the file)
+ */
+async function exportNames(entryFile: string): Promise<string[] | undefined> {
+  const code = await Bun.file(entryFile).text();
+  if (EXPORT_STAR.test(code)) {
+    return undefined;
+  }
+  return new Bun.Transpiler({ loader: 'ts' }).scan(code).exports.sort();
+}
+
+/**
+ * Writes the entry of a bundle that defines a global. The global is a plain,
+ * extensible object (tools add members to `TWEEN`) holding every export.
+ * When the names are known they are imported one by one: the bundler then
+ * binds them directly and never builds the module namespace object (one
+ * getter per export) only to copy it.
+ *
+ * @param source - Module specifier of the entry, as a string literal
+ * @param globalName - Name of the global
+ * @param names - Export names in namespace order; `undefined` to copy the
+ *   module namespace object instead
+ * @returns The source of the entry
+ */
+function globalWrapper(
+  source: string,
+  globalName: string,
+  names: string[] | undefined
+): string {
+  if (!names) {
+    return `import * as api from ${source};\nglobalThis.${globalName} = { ...api };\n`;
+  }
+  const imports = names.map((name, i) => `${JSON.stringify(name)} as $${i}`);
+  const members = names.map((name, i) => `${JSON.stringify(name)}: $${i}`);
+  return (
+    `import { ${imports.join(', ')} } from ${source};\n` +
+    `globalThis.${globalName} = { ${members.join(', ')} };\n`
+  );
 }
 
 /**
@@ -158,12 +285,11 @@ async function bundle(
   outfile: string,
   minify: boolean
 ): Promise<void> {
-  const source = JSON.stringify(path.join(pkg.root, pkg.entry));
+  const entryFile = path.join(pkg.root, pkg.entry);
+  const source = JSON.stringify(entryFile);
   const globalName = GLOBALS[pkg.dir];
-  // The namespace is copied: globals of script-tag builds are plain,
-  // extensible objects (tools add members to `TWEEN`)
   const wrapper = globalName
-    ? `import * as api from ${source};\nglobalThis.${globalName} = { ...api };\n`
+    ? globalWrapper(source, globalName, await exportNames(entryFile))
     : `import ${source};\n`;
   const wrapperFile = path.join(buildRoot, 'entries', `${pkg.dir}.ts`);
   await Bun.write(wrapperFile, wrapper);
@@ -173,14 +299,15 @@ async function bundle(
     format: 'iife',
     target: 'browser',
     minify,
-    plugins: pkg.dir === CORE ? [] : [coreAsGlobal]
+    external: pkg.dir === CORE ? [] : [CORE]
   });
   const output = result.outputs[0];
   if (!result.success || !output) {
     throw new AggregateError(result.logs, `${pkg.dir}: bundling failed`);
   }
   await mkdir(path.dirname(outfile), { recursive: true });
-  await Bun.write(outfile, await output.text());
+  const code = await output.text();
+  await Bun.write(outfile, pkg.dir === CORE ? code : readCoreFromGlobal(code));
 }
 
 /**
@@ -204,10 +331,17 @@ async function writeBundles(pkg: Package): Promise<string[]> {
 }
 
 const packages = await readPackages(process.argv.slice(2));
-await compile();
-for (const pkg of packages) {
-  await writeDist(pkg);
-  const bundles = await writeBundles(pkg);
-  console.log(`${pkg.dir}: dist/ ${bundles.join(' ')}`);
-}
+await rm(buildRoot, { recursive: true, force: true });
+await compile(packages);
+// Packages are independent: their files are written concurrently, so the
+// waits on the file system and on the bundler's threads overlap
+const written = await Promise.all(
+  packages.map(async (pkg) => {
+    await writeDist(pkg);
+    return writeBundles(pkg);
+  })
+);
+packages.forEach((pkg, i) => {
+  console.log(`${pkg.dir}: dist/ ${(written[i] ?? []).join(' ')}`);
+});
 await rm(buildRoot, { recursive: true, force: true });

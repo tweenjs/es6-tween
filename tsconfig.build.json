@@ -10,9 +10,13 @@
     "packages/es6-tween/withPage.ts"
   ],
   "compilerOptions": {
+    /* Packages are browser libraries: no Bun/Node globals in the build */
+    "types": [],
     "noEmit": false,
-    "incremental": false,
+    /* Kept between builds: tsc re-checks and re-emits only what changed */
+    "incremental": true,
+    "tsBuildInfoFile": "node_modules/.cache/es6-tween-build/.tsbuildinfo",
     "rootDir": "packages",
-    "outDir": ".build"
+    "outDir": "node_modules/.cache/es6-tween-build"
   }
 }
