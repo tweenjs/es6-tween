@@ -2,6 +2,8 @@ import {
   decompose,
   recompose,
   decomposeString,
+  RGB,
+  RGBA,
   type TweenContainer,
   type TweenList,
   type TweenRecord,
@@ -17,6 +19,122 @@ import {
  * calls
  */
 export type InterpolatorFunction<V> = (t: number) => V;
+
+/**
+ * Same answer as `isRGBColor(v, i) || isRGBColor(v, i, RGBA)` for a number
+ * token, but it only reads indices that exist. `isRGBColor` reads `v[i - 5]`
+ * and friends even for the first tokens; an index below `0` is not an
+ * element, so the engine leaves its fast element access and does a generic
+ * property lookup that walks the prototype chain.
+ *
+ * @param v - Tokens of a decomposed string
+ * @param i - Index of a number token
+ * @returns `true` when the token is the red, green or blue channel
+ */
+function isColorChannel(v: TweenList, i: number): boolean {
+  for (let back = 1; back <= 5 && back <= i; back += 2) {
+    const token = v[i - back];
+    if (token === RGB || token === RGBA) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Joins two decomposed strings at progress `t`: exactly what
+ * `recompose(0, 0, from, to, t, t, true)` does for two token lists, with the
+ * colour-channel test done by {@link isColorChannel}.
+ *
+ * @param from - Tokens of the start string; relative numbers are committed
+ * into it when `t === 1`
+ * @param to - Tokens of the end string
+ * @param t - Progress
+ * @returns The interpolated string
+ */
+function joinTokens(from: TweenList, to: TweenList, t: number): string {
+  let result = '';
+  for (let i = 0, len = from.length; i < len; i++) {
+    const f = from[i];
+    if (typeof f !== 'number') {
+      result += f;
+      continue;
+    }
+    const e = to[i];
+    let value: number;
+    if (typeof e === 'string' && e[1] === '=') {
+      const amount = parseFloat(e[0] + e.substr(2));
+      value = f + amount * t;
+      if (isColorChannel(from, i)) {
+        value |= 0;
+      }
+      result += value;
+      if (t === 1) {
+        from[i] = f + amount;
+      }
+      continue;
+    }
+    value = typeof e === 'number' ? f + (e - f) * t : f + (Number(e) - f) * t;
+    if (isColorChannel(from, i)) {
+      value |= 0;
+    }
+    result += value;
+  }
+  return result;
+}
+
+/**
+ * Merges every token that does not change into the literal before it, in
+ * place and in one pass. It leaves both lists exactly as the former loop
+ * did, which called `splice` once per merge and so moved the whole rest of
+ * both lists every time (quadratic in the number of tokens):
+ *
+ * - while `from[i] === to[i]` and `from[i - 1]` is text, the two `from`
+ *   tokens become `from[i - 1] + from[i]` and the two `to` tokens become
+ *   their sum (two numbers) or their concatenation;
+ * - `to` loses one token per merge; its tokens past the end of `from` stay.
+ *
+ * @param from - Tokens of the start string; updated in place
+ * @param to - Tokens of the end string; updated in place
+ */
+function mergeTokens(from: TweenList, to: TweenList): void {
+  const fromLength = from.length;
+  const toLength = to.length;
+  // `w` tokens are final; `r` is the next unread token of both lists
+  let w = 1;
+  for (let r = 1; r < fromLength; r++) {
+    const f = from[r];
+    const e = to[r];
+    const prevFrom = from[w - 1];
+    if (f === e && typeof prevFrom === 'string') {
+      const prevTo = to[w - 1];
+      from[w - 1] = prevFrom + f;
+      to[w - 1] =
+        typeof prevTo === 'number' && typeof e === 'number'
+          ? prevTo + e
+          : '' + prevTo + e;
+    } else {
+      if (w !== r) {
+        from[w] = f;
+        if (r < toLength) {
+          to[w] = e;
+        }
+      }
+      w++;
+    }
+  }
+  if (w < fromLength) {
+    const merged = fromLength - w;
+    from.length = w;
+    if (toLength > fromLength) {
+      // The tokens past the end of `from` move down by the merge count
+      for (let j = fromLength; j < toLength; j++) {
+        to[j - merged] = to[j];
+      }
+    }
+    to.length = toLength - merged;
+  }
+}
 
 /**
  * Creates a function that interpolates between two values of the same shape:
@@ -58,12 +176,12 @@ function Interpolator(
         : { ...(from as TweenRecord) };
   if (Array.isArray(from) && isArray) {
     const toList = to as TweenList;
+    // `decompose` has nothing to do for two numbers, so they are skipped
+    // (the former test here was always true and called it for every value)
     for (let i = 0, len = from.length; i < len; i++) {
-      if (
-        from[i] !== toList[i] ||
-        typeof from[i] !== 'number' ||
-        typeof toList[i] === 'number'
-      ) {
+      const f = from[i];
+      const e = toList[i];
+      if (typeof f !== 'number' || typeof e !== 'number') {
         decompose(i, origin as TweenContainer, from, toList);
       }
     }
@@ -71,39 +189,71 @@ function Interpolator(
     const fromRecord = from as TweenRecord;
     const toRecord = to as TweenRecord;
     for (const i in fromRecord) {
-      if (
-        fromRecord[i] !== toRecord[i] ||
-        typeof fromRecord[i] !== 'number' ||
-        typeof toRecord[i] === 'number'
-      ) {
+      const f = fromRecord[i];
+      const e = toRecord[i];
+      if (typeof f !== 'number' || typeof e !== 'number') {
         decompose(i, origin as TweenContainer, fromRecord, toRecord);
       }
     }
   } else if (typeof from === 'string') {
+    const fresh = typeof to === 'string';
     from = decomposeString(from);
     to = decomposeString(to);
 
     if (Array.isArray(from) && Array.isArray(to)) {
-      let i = 1;
-      while (i < from.length) {
-        const prevFrom = from[i - 1];
-        const prevTo = to[i - 1];
-        const currTo = to[i];
-        if (from[i] === currTo && typeof prevFrom === 'string') {
-          from.splice(i - 1, 2, prevFrom + from[i]);
-          to.splice(
-            i - 1,
-            2,
-            typeof prevTo === 'number' && typeof currTo === 'number'
-              ? prevTo + currTo
-              : '' + prevTo + currTo
-          );
-        } else {
-          i++;
-        }
+      mergeTokens(from, to);
+      // `to` was made here from a string, so `recompose` would always take
+      // its token-joining path: join the tokens directly.
+      if (fresh && from.isString && to.isString) {
+        const fromTokens: TweenList = from;
+        const toTokens: TweenList = to;
+        return (t: number): string => joinTokens(fromTokens, toTokens, t);
       }
     }
   }
+  // One closure per kind of value, so a frame does not test the kind again;
+  // number pairs, the common case, are interpolated without a call.
+  if (isArray) {
+    const fromList = from as TweenList;
+    const toList = to as TweenList;
+    const output = origin as TweenList;
+    return (t: number): unknown => {
+      for (let i = 0, len = fromList.length; i < len; i++) {
+        const f = fromList[i];
+        const e = toList[i];
+        if (typeof f === 'number' && typeof e === 'number') {
+          // What `recompose` does for two numbers: equal ones are not written
+          if (f !== e) {
+            output[i] = f + (e - f) * t;
+          }
+        } else {
+          recompose(i, output, fromList, toList, t);
+        }
+      }
+      return output;
+    };
+  } else if (typeof origin === 'object') {
+    const fromRecord = from as TweenRecord;
+    const toRecord = to as TweenRecord;
+    const output = origin as TweenRecord;
+    return (t: number): unknown => {
+      for (const i in fromRecord) {
+        const f = fromRecord[i];
+        const e = toRecord[i];
+        if (typeof f === 'number' && typeof e === 'number') {
+          // What `recompose` does for two numbers: equal ones are not written
+          if (f !== e) {
+            output[i] = f + (e - f) * t;
+          }
+        } else {
+          recompose(i, output, fromRecord, toRecord, t);
+        }
+      }
+      return output;
+    };
+  }
+  // Everything else (strings that could not be joined directly); kept as it
+  // was, because `origin` can change its kind between frames here.
   return (t: number): unknown => {
     if (isArray) {
       const fromList = from as TweenList;
