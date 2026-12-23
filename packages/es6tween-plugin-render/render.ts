@@ -151,10 +151,32 @@ if (!doc || !doc.createElement) {
  * @param property - camelCase style property
  * @returns The prefixed property if supported, the property itself otherwise
  */
-const _prefix = function (property: string): string {
+const computePrefix = function (property: string): string {
   const propPrefixed =
     String(HYPEN_PREFIX) + property.charAt(0).toUpperCase() + property.substr(1);
   return s && propPrefixed in s ? propPrefixed : property;
+};
+
+/**
+ * Results of `computePrefix`, by property. They depend only on the prefix
+ * and the probe style, both fixed once this module is evaluated.
+ */
+const prefixCache: Map<string, string> = new Map();
+
+/**
+ * Adds the vendor prefix to a style property when the browser needs it,
+ * computing it once per property name.
+ *
+ * @param property - camelCase style property
+ * @returns The prefixed property if supported, the property itself otherwise
+ */
+const _prefix = function (property: string): string {
+  let prefixed = prefixCache.get(property);
+  if (prefixed === undefined) {
+    prefixed = computePrefix(property);
+    prefixCache.set(property, prefixed);
+  }
+  return prefixed;
 };
 
 // Check SVG Elem
@@ -250,6 +272,119 @@ const StaticProperty: Record<string, true> = {
   transformStyle: true
 };
 
+/** What `update()` does with a property that is not a plugin. */
+type PropKind = 1 | 2 | 3 | 4;
+/** `PropKind`: skipped (transform functions and renderer options). */
+const KIND_SKIP = 1;
+/** `PropKind`: CSS filter function. */
+const KIND_FILTER = 2;
+/** `PropKind`: scroll position of the node. */
+const KIND_SCROLL = 3;
+/** `PropKind`: SVG attribute. */
+const KIND_ATTR = 4;
+
+/**
+ * Builds a prototype-less lookup table.
+ *
+ * @param entries - Pairs of property name and value
+ * @returns The table: only the listed names are present
+ */
+const table = function <V>(entries: [string, V][]): Record<string, V> {
+  const out: Record<string, V> = Object.create(null) as Record<string, V>;
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i] as [string, V];
+    out[entry[0]] = entry[1];
+  }
+  return out;
+};
+
+/**
+ * Kind of every property `update()` does not write as a plain style, so one
+ * lookup replaces the chain `TransformProps`, `ExceptedProperty`,
+ * `FilterProps`, `ScrollProperty`, `AttrProperty`. Prototype-less: inherited
+ * names never reach it, they are caught by `Plugins` (a plain object) first.
+ */
+const PropKinds: Record<string, PropKind> = table<PropKind>(
+  ([] as [string, PropKind][]).concat(
+    Object.keys(TransformProps).map((k): [string, PropKind] => [k, KIND_SKIP]),
+    Object.keys(ExceptedProperty).map((k): [string, PropKind] => [
+      k,
+      KIND_SKIP
+    ]),
+    Object.keys(FilterProps).map((k): [string, PropKind] => [k, KIND_FILTER]),
+    Object.keys(ScrollProperty).map((k): [string, PropKind] => [
+      k,
+      KIND_SCROLL
+    ]),
+    Object.keys(AttrProperty).map((k): [string, PropKind] => [k, KIND_ATTR])
+  )
+);
+
+/**
+ * Rounding factor of the transform values `update()` rounds:
+ * translations to 1/10, rotations to 1/100, scales to 1/1000.
+ */
+const RoundFactors: Record<string, number> = table<number>([
+  ['x', 10],
+  ['y', 10],
+  ['z', 10],
+  ['scale', 1000],
+  ['scaleX', 1000],
+  ['scaleY', 1000],
+  ['scaleZ', 1000],
+  ['rotate', 100],
+  ['rotateZ', 100]
+]);
+
+/** Mask of the rounding-factor code in a property descriptor. */
+const DESC_FACTOR = 3;
+/** Shift of the `PropKind` (0: plain style) in a property descriptor. */
+const DESC_KIND_SHIFT = 2;
+/** Mask of the `PropKind` once shifted. */
+const DESC_KIND = 7;
+/** Descriptor bit: the name starts with `--` (custom property). */
+const DESC_CUSTOM = 32;
+/** Rounding factor by factor code (`0`: not rounded). */
+const DESC_FACTORS: readonly number[] = [0, 10, 100, 1000];
+
+/**
+ * Packs what `update()` statically knows about a property name: its
+ * rounding factor (`RoundFactors`), its kind (`PropKinds`) and whether it is
+ * a custom property.
+ *
+ * @param p - Property name
+ * @returns The descriptor bits
+ */
+const describeProp = function (p: string): number {
+  const factor = RoundFactors[p];
+  const code =
+    factor === undefined ? 0 : (DESC_FACTORS.indexOf(factor) as 1 | 2 | 3);
+  const kind = PropKinds[p];
+  return (
+    code |
+    ((kind === undefined ? 0 : kind) << DESC_KIND_SHIFT) |
+    (p.indexOf('--') === 0 ? DESC_CUSTOM : 0)
+  );
+};
+
+/** Descriptors of the property names seen so far (see `describeProp`). */
+const propDescriptors: Map<string, number> = new Map();
+
+/**
+ * Descriptor of a property name, computed once per name.
+ *
+ * @param p - Property name
+ * @returns The descriptor bits (see `describeProp`)
+ */
+const propDescriptor = function (p: string): number {
+  let desc = propDescriptors.get(p);
+  if (desc === undefined) {
+    desc = describeProp(p);
+    propDescriptors.set(p, desc);
+  }
+  return desc;
+};
+
 const defaultTransformOrder = [
   'transformPerspective',
   'x',
@@ -267,6 +402,122 @@ const defaultTransformOrder = [
   'skewY',
   'skew'
 ];
+
+/** Pristine copy of `defaultTransformOrder`, to detect mutations of it. */
+const DEFAULT_ORDER_NAMES: readonly string[] = defaultTransformOrder.slice();
+
+/**
+ * Tells whether an order is the default order, unmodified (it is shared and
+ * exposed as `tween.transformOrder`, so it could have been mutated).
+ *
+ * @param order - Transform order of the tween
+ * @returns `true` when `update()` may use its unrolled default-order path
+ */
+const isPristineDefaultOrder = function (order: string[]): boolean {
+  if (order !== defaultTransformOrder) {
+    return false;
+  }
+  const len = DEFAULT_ORDER_NAMES.length;
+  if (order.length !== len) {
+    return false;
+  }
+  for (let i = 0; i < len; i++) {
+    if (order[i] !== DEFAULT_ORDER_NAMES[i]) {
+      return false;
+    }
+  }
+  return true;
+};
+
+/**
+ * Builds the translation function of a transform.
+ *
+ * @param style - Tweened values
+ * @param is3DNode - Write `translate3d()` instead of `translate()`
+ * @param pxsfx - Unit of translations
+ * @param def - Value formatter (`CSSPlugin.def`)
+ * @returns The translation, followed by a space
+ */
+const translatePart = function (
+  style: Props,
+  is3DNode: boolean,
+  pxsfx: Suffix,
+  def: (v: unknown, u: Suffix, d: Suffix) => unknown
+): string {
+  const defpx: Suffix = pxsfx === 0 ? 0 : 0 + pxsfx;
+  return is3DNode
+    ? 'translate3d(' +
+        String(def(style.x, pxsfx, defpx)) +
+        ',' +
+        String(def(style.y, pxsfx, defpx)) +
+        ',' +
+        String(def(style.z, pxsfx, defpx)) +
+        ') '
+    : 'translate(' +
+        String(def(style.x, pxsfx, defpx)) +
+        ',' +
+        String(def(style.y, pxsfx, defpx)) +
+        ') ';
+};
+
+/**
+ * Builds the scale function of a transform.
+ *
+ * @param style - Tweened values
+ * @param is3DNode - Write `scale3d()` instead of `scale()`
+ * @returns The scale, followed by a space
+ */
+const scalePart = function (style: Props, is3DNode: boolean): string {
+  const scaleX = String(
+    style.scaleX !== undefined
+      ? style.scaleX
+      : style.scale !== undefined
+        ? style.scale
+        : 1
+  );
+  const scaleY = String(
+    style.scaleY !== undefined
+      ? style.scaleY
+      : style.scale !== undefined
+        ? style.scale
+        : 1
+  );
+  const scaleZ = String(
+    style.scaleZ !== undefined
+      ? style.scaleZ
+      : style.scale !== undefined
+        ? style.scale
+        : 1
+  );
+  return is3DNode
+    ? 'scale3d(' + scaleX + ',' + scaleY + ',' + scaleZ + ') '
+    : 'scale(' + scaleX + ',' + scaleY + ') ';
+};
+
+/**
+ * Builds a `rotate()` or `rotateZ()` function of a transform.
+ *
+ * @param p - `"rotate"` or `"rotateZ"`
+ * @param rotateValue - Its tweened value
+ * @param degsfx - Unit of rotations
+ * @returns The rotation, followed by a space
+ */
+const rotatePart = function (
+  p: string,
+  rotateValue: unknown,
+  degsfx: Suffix
+): string {
+  return (
+    p +
+    '(' +
+    (typeof rotateValue === 'number'
+      ? degsfx === 0
+        ? String(rotateValue + degsfx)
+        : rotateValue + degsfx
+      : String(rotateValue)) +
+    ') '
+  );
+};
 
 const transformProp = _prefix('transform');
 const filterProp = _prefix('filter');
@@ -544,14 +795,11 @@ const CSSPlugin: CSSRenderer = {
     let transform: string | undefined;
     let cssFilter: string | undefined;
     let translateSet = false;
-    const trd = 10;
-    const rtd = 100;
-    const std = 1000;
-    const defpx: Suffix = pxsfx === 0 ? 0 : 0 + pxsfx;
     const def = CSSPlugin.def;
 
     for (const p in style) {
       let value: unknown = style[p];
+      const desc = propDescriptor(p);
       if (typeof value === 'number') {
         let n: number = value;
         if (
@@ -560,104 +808,128 @@ const CSSPlugin: CSSRenderer = {
         ) {
           n = n | 0;
         }
-        if (p === 'x' || p === 'y' || p === 'z') {
-          n = ((n * trd) | 0) / trd;
-        } else if (
-          p === 'scale' ||
-          p === 'scaleX' ||
-          p === 'scaleY' ||
-          p === 'scaleZ'
-        ) {
-          n = ((n * std) | 0) / std;
-        } else if (p === 'rotate' || p === 'rotateZ') {
-          n = ((n * rtd) | 0) / rtd;
+        const code = desc & DESC_FACTOR;
+        if (code !== 0) {
+          const factor = DESC_FACTORS[code] as number;
+          n = ((n * factor) | 0) / factor;
         }
         if (n !== value) {
           value = style[p] = n;
         }
       }
-      if (Plugins[p] || TransformProps[p] || ExceptedProperty[p]) {
+      if (Plugins[p]) {
         continue;
-      } else if (FilterProps[p]) {
+      }
+      const kind = (desc >> DESC_KIND_SHIFT) & DESC_KIND;
+      if (kind === KIND_SKIP) {
+        continue;
+      } else if (kind === KIND_FILTER) {
         cssFilter = cssFilter || '';
         cssFilter += p + '(' + String(value) + ') ';
-      } else if (ScrollProperty[p]) {
+      } else if (kind === KIND_SCROLL) {
         node[p as 'scrollTop' | 'scrollLeft'] = Number(value);
-      } else if (AttrProperty[p]) {
+      } else if (kind === KIND_ATTR) {
         node.setAttribute(p, String(value));
-      } else if (p.indexOf('--') === 0 && _isSetPropertySupported) {
+      } else if ((desc & DESC_CUSTOM) !== 0 && _isSetPropertySupported) {
         _style.setProperty(p, String(value));
       } else {
         _style[p] = value;
       }
     }
 
-    for (let i = 0; i < orderLen; i++) {
-      const p = transformOrder[i] as string;
-      if (style[p] !== undefined) {
+    if (isPristineDefaultOrder(transformOrder)) {
+      // Same [[Get]]s, in the same order, as the generic loop below on the
+      // default order, but as named loads: cheaper than megamorphic keyed
+      // loads of mostly-missing names.
+      if (style.transformPerspective !== undefined) {
         transform = transform || '';
-        if (p === 'x' || p === 'y' || p === 'z') {
-          if (!translateSet) {
-            transform += is3DNode
-              ? 'translate3d(' +
-                String(def(style.x, pxsfx, defpx)) +
-                ',' +
-                String(def(style.y, pxsfx, defpx)) +
-                ',' +
-                String(def(style.z, pxsfx, defpx)) +
-                ') '
-              : 'translate(' +
-                String(def(style.x, pxsfx, defpx)) +
-                ',' +
-                String(def(style.y, pxsfx, defpx)) +
-                ') ';
-            translateSet = true;
+        transform += 'perspective(' + String(style.transformPerspective) + ') ';
+      }
+      if (style.x !== undefined) {
+        transform = transform || '';
+        if (!translateSet) {
+          transform += translatePart(style, is3DNode, pxsfx, def);
+          translateSet = true;
+        }
+      }
+      if (style.y !== undefined) {
+        transform = transform || '';
+        if (!translateSet) {
+          transform += translatePart(style, is3DNode, pxsfx, def);
+          translateSet = true;
+        }
+      }
+      if (style.z !== undefined) {
+        transform = transform || '';
+        if (!translateSet) {
+          transform += translatePart(style, is3DNode, pxsfx, def);
+          translateSet = true;
+        }
+      }
+      if (style.scaleX !== undefined) {
+        transform = (transform || '') + scalePart(style, is3DNode);
+      }
+      if (style.scaleY !== undefined) {
+        transform = (transform || '') + scalePart(style, is3DNode);
+      }
+      if (style.scaleY !== undefined) {
+        transform = (transform || '') + scalePart(style, is3DNode);
+      }
+      if (style.scale !== undefined) {
+        transform = (transform || '') + scalePart(style, is3DNode);
+      }
+      if (style.rotateX !== undefined) {
+        transform = transform || '';
+        transform += 'rotateX(' + String(style.rotateX) + ') ';
+      }
+      if (style.rotateY !== undefined) {
+        transform = transform || '';
+        transform += 'rotateY(' + String(style.rotateY) + ') ';
+      }
+      if (style.rotateZ !== undefined) {
+        transform =
+          (transform || '') + rotatePart('rotateZ', style.rotateZ, degsfx);
+      }
+      if (style.rotate !== undefined) {
+        transform =
+          (transform || '') + rotatePart('rotate', style.rotate, degsfx);
+      }
+      if (style.skewX !== undefined) {
+        transform = transform || '';
+        transform += 'skewX(' + String(style.skewX) + ') ';
+      }
+      if (style.skewY !== undefined) {
+        transform = transform || '';
+        transform += 'skewY(' + String(style.skewY) + ') ';
+      }
+      if (style.skew !== undefined) {
+        transform = transform || '';
+        transform += 'skew(' + String(style.skew) + ') ';
+      }
+    } else {
+      for (let i = 0; i < orderLen; i++) {
+        const p = transformOrder[i] as string;
+        if (style[p] !== undefined) {
+          transform = transform || '';
+          if (p === 'x' || p === 'y' || p === 'z') {
+            if (!translateSet) {
+              transform += translatePart(style, is3DNode, pxsfx, def);
+              translateSet = true;
+            }
+          } else if (
+            p === 'scale' ||
+            p === 'scaleX' ||
+            p === 'scaleY' ||
+            p === 'scaleZ'
+          ) {
+            transform += scalePart(style, is3DNode);
+          } else if (p === 'transformPerspective') {
+            transform += 'perspective(' + String(style[p]) + ') ';
+          } else if (p === 'rotate' || p === 'rotateZ') {
+            transform += rotatePart(p, style[p], degsfx);
+          } else {
+            transform += p + '(' + String(style[p]) + ') ';
           }
-        } else if (
-          p === 'scale' ||
-          p === 'scaleX' ||
-          p === 'scaleY' ||
-          p === 'scaleZ'
-        ) {
-          const scaleX = String(
-            style.scaleX !== undefined
-              ? style.scaleX
-              : style.scale !== undefined
-                ? style.scale
-                : 1
-          );
-          const scaleY = String(
-            style.scaleY !== undefined
-              ? style.scaleY
-              : style.scale !== undefined
-                ? style.scale
-                : 1
-          );
-          const scaleZ = String(
-            style.scaleZ !== undefined
-              ? style.scaleZ
-              : style.scale !== undefined
-                ? style.scale
-                : 1
-          );
-          transform += is3DNode
-            ? 'scale3d(' + scaleX + ',' + scaleY + ',' + scaleZ + ') '
-            : 'scale(' + scaleX + ',' + scaleY + ') ';
-        } else if (p === 'transformPerspective') {
-          transform += 'perspective(' + String(style[p]) + ') ';
-        } else if (p === 'rotate' || p === 'rotateZ') {
-          const rotateValue = style[p];
-          transform +=
-            p +
-            '(' +
-            (typeof rotateValue === 'number'
-              ? degsfx === 0
-                ? String(rotateValue + degsfx)
-                : rotateValue + degsfx
-              : String(rotateValue)) +
-            ') ';
-        } else {
-          transform += p + '(' + String(style[p]) + ') ';
         }
       }
     }
