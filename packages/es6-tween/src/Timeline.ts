@@ -110,6 +110,23 @@ export const shuffle = <V>(a: V[]): V[] => {
   return a;
 };
 
+/**
+ * Number of items of a list, converted the way `Array.from({ length })`
+ * converts it.
+ *
+ * @param length - The `length` of the list
+ * @returns A whole number of items, `0` for a missing or negative length
+ * @throws RangeError for a length `Array.from` cannot allocate, like it does
+ */
+const itemCount = (length: number): number => {
+  const count = length > 0 ? Math.floor(length) : 0;
+  if (count > 0xffffffff) {
+    // Throws the same error as before
+    Array.from({ length: count });
+  }
+  return count;
+};
+
 let _id = 0;
 /**
  * Sequences several tweens on a shared clock.
@@ -202,13 +219,19 @@ class Timeline extends Tween<TweenRecord, TimelineEventMap> {
     params: TimelineParams,
     offset: number = 0
   ): Array<number | undefined> {
-    const indexes = Array.from({ length: nodes.length }, (_node, i) => i);
+    // One pass straight into the result: no list of indexes to map over
+    const count = itemCount(nodes.length);
+    const timing: Array<number | undefined> = [];
     if (mode === 'reverse') {
       const { stagger } = params;
       const totalStagger = (stagger || 0) * (nodes.length - 1);
-      return indexes.map((i) => totalStagger - (stagger || 0) * i + offset);
+      for (let i = 0; i < count; i++) {
+        timing.push(totalStagger - (stagger || 0) * i + offset);
+      }
     } else if (mode === 'async') {
-      return indexes.map(() => offset);
+      for (let i = 0; i < count; i++) {
+        timing.push(offset);
+      }
     } else if (mode === 'sequence' || mode === 'delayed') {
       let { stagger } = params;
       if (!stagger) {
@@ -217,20 +240,25 @@ class Timeline extends Tween<TweenRecord, TimelineEventMap> {
           ((typeof duration === 'number' && duration) || 1000) /
           (nodes.length - 1);
       }
-      const step = stagger;
-      return indexes.map((i) => step * i + offset);
+      for (let i = 0; i < count; i++) {
+        timing.push(stagger * i + offset);
+      }
     } else if (mode === 'oneByOne') {
       const duration = params.duration;
-      return indexes.map(() =>
-        typeof duration === 'number' ? duration : undefined
-      );
-    } else if (mode === 'shuffle') {
-      const { stagger } = params;
-      return shuffle(indexes.map((i) => (stagger || 0) * i + offset));
+      const value = typeof duration === 'number' ? duration : undefined;
+      for (let i = 0; i < count; i++) {
+        timing.push(value);
+      }
     } else {
       const { stagger } = params;
-      return indexes.map((i) => (stagger || 0) * i + offset);
+      for (let i = 0; i < count; i++) {
+        timing.push((stagger || 0) * i + offset);
+      }
+      if (mode === 'shuffle') {
+        shuffle(timing);
+      }
     }
+    return timing;
   }
 
   /**
@@ -529,7 +557,18 @@ class Timeline extends Tween<TweenRecord, TimelineEventMap> {
     let i = 0;
     while (i < _tweens.length) {
       // `i < _tweens.length` guarantees the slot is filled
-      _tweens[i]!.update(_timing);
+      const tween = _tweens[i]!;
+      if (
+        (!tween._isPlaying || _timing < tween._startTime) &&
+        isIdleUpdate(tween.update, tween)
+      ) {
+        // Exactly what the skipped `update(_timing)` would have done: it
+        // records the time and returns before reading anything else. Lag
+        // smoothing only lowers the time, so it cannot make the tween due.
+        tween._prevTime = _timing;
+      } else {
+        tween.update(_timing);
+      }
       i++;
     }
 
@@ -594,4 +633,33 @@ class Timeline extends Tween<TweenRecord, TimelineEventMap> {
       : this.elapsed;
   }
 }
+/** Signature of `Tween#update` and `Timeline#update`. */
+type UpdateMethod = (
+  time?: number,
+  preserve?: boolean,
+  forceTime?: boolean
+) => boolean;
+
+/** `Tween#update` as the library defines it, before any patching. */
+const tweenUpdate: UpdateMethod = Tween.prototype.update;
+/** `Timeline#update` as the library defines it, before any patching. */
+const timelineUpdate: UpdateMethod = Timeline.prototype.update;
+
+/**
+ * Tells whether `update` is one of the library's own update methods, for
+ * which a tween that is not playing, or not due yet, only records the time.
+ *
+ * `Tween#update` takes that early exit only for a non-zero duration (a zero
+ * duration renders the final frame at once); `Timeline#update` always does.
+ *
+ * @param update - The `update` method found on `tween`
+ * @param tween - Tween of the timeline
+ * @returns `true` when the early exit of `update` can be reproduced inline
+ */
+function isIdleUpdate(update: UpdateMethod, tween: AnyTween): boolean {
+  return update === tweenUpdate
+    ? !!tween._duration
+    : update === timelineUpdate;
+}
+
 export default Timeline;
