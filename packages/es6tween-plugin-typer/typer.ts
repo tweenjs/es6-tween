@@ -43,10 +43,23 @@ export interface NumberState {
   env: number;
 }
 
-const htmlTag = /([<>:;])+/g;
 const charsRandom = String(
   '0~1!2@3#4$5%6^7&8*9(0)A-a_B=b+C[c{D]d}E;e:Gg|H/h?I,i<J.>j\'K"kLlMmNnOoPpQqRrSsTtUuVvWwYyXxZz'
 );
+/**
+ * For each character of `charsRandom`: it is one of `<>:;`, the characters
+ * the legacy `/([<>:;])+/g` filter matched.
+ */
+const isTagChar: boolean[] = Array.from(
+  charsRandom,
+  (c: string): boolean => c === '<' || c === '>' || c === ':' || c === ';'
+);
+/**
+ * Replaces the `lastIndex` of the legacy global filter regex, shared by all
+ * typer tweens: after a match the next test always failed (its search starts
+ * past the end of the one-character string) and reset the state.
+ */
+let tagFilterArmed = false;
 
 /**
  * Reads the options of a typer value.
@@ -119,15 +132,31 @@ export const typer: TweenPlugin<TyperState, TyperValue> = {
     const useRandomChars = this.useRandomChars && isProgress;
     const len = Math.max(s.length, e.length);
     const tlen = v * len;
+    // `substr` truncates its arguments anyway; handing it an integer keeps
+    // the engines on their integer fast path. NaN, infinities and values
+    // beyond 32 bits are passed through unchanged, as `| 0` would alter them
+    const at = tlen > -2147483648 && tlen < 2147483648 ? tlen | 0 : tlen;
+    let index = 0;
     const dangle = isProgress
-      ? charsRandom.charAt((charsRandom.length * Math.random()) | 0)
+      ? charsRandom.charAt(
+          (index = (charsRandom.length * Math.random()) | 0)
+        )
       : '';
     const t = (tlen | 0) % 2 && isProgress ? this.typet : '';
+    // Evaluated before the filter, as in the legacy expression: when it
+    // throws, the filter state stays untouched
+    const head = e.substr(0, at);
+    let blocked = false;
+    if (useRandomChars) {
+      // Same answers as `/([<>:;])+/g.test(dangle)`, `lastIndex` included
+      if (tagFilterArmed) {
+        tagFilterArmed = false;
+      } else {
+        blocked = tagFilterArmed = isTagChar[index] === true;
+      }
+    }
     const type =
-      e.substr(0, tlen) +
-      (useRandomChars && !htmlTag.test(dangle) ? dangle : '') +
-      t +
-      s.substr(tlen, len);
+      head + (useRandomChars && !blocked ? dangle : '') + t + s.substr(at, len);
     this.node.innerHTML = type;
   }
 };
