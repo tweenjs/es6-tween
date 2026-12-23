@@ -2,12 +2,32 @@
   "name": "es6tween-plugin-render",
   "version": "0.0.16",
   "description": "Rendering plugin for es6-tween",
-  "main": "render.js",
-  "cdn": "render.min.js",
-  "scripts": {
-    "prepublish": "uglifyjs render.js -c -m -o render.min.js"
+  "type": "module",
+  "main": "./dist/render.js",
+  "module": "./dist/render.js",
+  "types": "./dist/render.d.ts",
+  "exports": {
+    ".": {
+      "source": "./render.ts",
+      "types": "./dist/render.d.ts",
+      "default": "./dist/render.js"
+    },
+    "./package.json": "./package.json"
   },
-  "repository": {},
+  "cdn": "render.min.js",
+  "unpkg": "render.min.js",
+  "jsdelivr": "render.min.js",
+  "files": [
+    "dist",
+    "*.ts",
+    "render.min.js"
+  ],
+  "sideEffects": true,
+  "scripts": {
+    "build": "bun run ../../scripts/build.ts es6tween-plugin-render",
+    "typecheck": "tsc -p ../..",
+    "prepublishOnly": "bun run build"
+  },
   "keywords": [
     "render",
     "css",
@@ -22,7 +42,12 @@
   ],
   "author": "dalisoft",
   "license": "MIT",
-  "devDependencies": {
-    "uglify-js": "^3.19.3"
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tweenjs/es6-tween.git",
+    "directory": "packages/es6tween-plugin-render"
+  },
+  "peerDependencies": {
+    "es6-tween": "workspace:*"
   }
 }

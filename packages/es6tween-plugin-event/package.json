@@ -2,10 +2,31 @@
   "name": "es6tween-plugin-event",
   "version": "1.0.2",
   "description": "Write less code, but do animations effecient, clean and easier",
-  "main": "event.js",
+  "type": "module",
+  "main": "./dist/event.js",
+  "module": "./dist/event.js",
+  "types": "./dist/event.d.ts",
+  "exports": {
+    ".": {
+      "source": "./event.ts",
+      "types": "./dist/event.d.ts",
+      "default": "./dist/event.js"
+    },
+    "./package.json": "./package.json"
+  },
   "cdn": "event.min.js",
+  "unpkg": "event.min.js",
+  "jsdelivr": "event.min.js",
+  "files": [
+    "dist",
+    "*.ts",
+    "event.min.js"
+  ],
+  "sideEffects": true,
   "scripts": {
-    "prepublish": "uglifyjs event.js -c -m -o event.min.js"
+    "build": "bun run ../../scripts/build.ts es6tween-plugin-event",
+    "typecheck": "tsc -p ../..",
+    "prepublishOnly": "bun run build"
   },
   "keywords": [
     "event",
@@ -28,7 +49,12 @@
   ],
   "author": "dalisoft",
   "license": "MIT",
-  "devDependencies": {
-    "uglify-js": "^3.19.3"
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tweenjs/es6-tween.git",
+    "directory": "packages/es6tween-plugin-event"
+  },
+  "peerDependencies": {
+    "es6-tween": "workspace:*"
   }
 }

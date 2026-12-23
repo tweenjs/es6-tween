@@ -1,5 +1,8 @@
-import { describe } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { describe, test } from 'node:test';
+import vm from 'node:vm';
 
 import {
   Easing,
@@ -8,8 +11,8 @@ import {
   update,
   getAll,
   removeAll
-} from './src/index.js';
-import withPage from './withPage.ts';
+} from './src/index.ts';
+import withPage, { browserUnavailable } from './withPage.ts';
 
 await describe('Events', async () => {
   const { promise, resolve } = Promise.withResolvers();
@@ -284,7 +287,7 @@ await describe('Tween update should be run against all tween each time', () => {
 });
 
 await describe('Tween should work after recall when using power saving feature', () => {
-  const init = <T>(obj: T) =>
+  const init = <T extends object>(obj: T): Tween<T> =>
     new Tween(obj).to({ z: 360 }, 1000).on('complete', init).start(0);
 
   const obj1 = { z: 0 };
@@ -306,204 +309,253 @@ await describe('Tween should work after recall when using power saving feature',
   assert.equal(obj2.z, 360, 'Tweening update does not work as excepted');
 });
 
-await describe('Headless tests', async () => {
-  const tests = await withPage((page) => {
-    return page.evaluate(() => {
-      const deepArrayCopy = <T>(arr: T) =>
-        // @ts-expect-error: Inferable types
-        arr.map((child) =>
-          Array.isArray(child)
-            ? deepArrayCopy(child)
-            : Object.keys(child) && Object.keys(child).length
-              ? Object.assign({}, child)
-              : child
-        );
+/** One assertion recorded by {@link bundleScenario}, replayed by the test. */
+type Check =
+  | {
+      method: 'log';
+      successMessage: string;
+    }
+  | {
+      method: 'equal' | 'deepEqual' | 'notEqual';
+      successMessage?: string;
+      failMessage?: string;
+      a: unknown;
+      b: unknown;
+    };
 
-      const tests: Array<
-        | {
-            method: 'log';
-            successMessage: string;
-          }
-        | {
-            method: 'equal' | 'deepEqual' | 'notEqual';
-            successMessage?: string;
-            failMessage?: string;
-            a: unknown;
-            b: unknown;
-          }
-      > = [];
+/**
+ * Scenario run against the script-tag bundle. It is serialised with
+ * `toString()` and evaluated in another realm, so it must only use its
+ * argument and no binding of this module.
+ *
+ * @param TWEEN - The `TWEEN` global of the bundle
+ * @returns The assertions to replay
+ */
+const bundleScenario = (TWEEN: typeof import('./src/index.ts')): Check[] => {
+  const { Tween, Easing, update } = TWEEN;
 
-      const obj = { x: 0, y: [50, 'String test 100'] } as const;
-      const obj2 = { x: 0 } as const;
-      const arr1 = [[100], { f: 200 }] as const;
+  const deepArrayCopy = (arr: unknown[]): unknown[] =>
+    arr.map((child) =>
+      Array.isArray(child)
+        ? deepArrayCopy(child)
+        : typeof child === 'object' &&
+            child !== null &&
+            Object.keys(child).length
+          ? Object.assign({}, child)
+          : child
+    );
 
-      const tween1 = new Tween(obj)
-        .to({ x: 200, y: [100, 'String test 200'] }, 2000)
-        .on('start', () => {
-          tests.push({
-            method: 'log',
-            successMessage: 'on:start event works as excepted'
-          });
-        })
-        .on('update', (_: typeof obj, elapsed: number) => {
-          tests.push({
-            method: 'log',
-            successMessage:
-              'on:update event works as excepted with elapsed ' + elapsed
-          });
-        })
-        .on('complete', () => {
-          tests.push({
-            method: 'log',
-            successMessage: 'on:complete event works as excepted'
-          });
-        });
-      const tween2 = new Tween(obj2)
-        .to({ x: 200 }, 4000)
-        .easing(Easing.Elastic.InOut);
-      const tween3 = new Tween(arr1).to([[0], { f: 100 }], 2000);
+  const tests: Check[] = [];
 
-      tween1.start(0);
-      tween2.start(0);
-      tween3.start(0);
+  const obj = { x: 0, y: [50, 'String test 100'] };
+  const obj2 = { x: 0 };
+  const arr1: [number[], { f: number }] = [[100], { f: 200 }];
 
+  const tween1 = new Tween(obj)
+    .to({ x: 200, y: [100, 'String test 200'] }, 2000)
+    .on('start', () => {
       tests.push({
-        method: 'equal',
-        a: obj.x,
-        b: 0,
-        failMessage: 'ID: ObjX_24U'
+        method: 'log',
+        successMessage: 'on:start event works as excepted'
       });
+    })
+    .on('update', (_: typeof obj, elapsed: number) => {
       tests.push({
-        method: 'equal',
-        a: obj.y[0],
-        b: 50,
-        failMessage: 'ID: ObjY_25C'
+        method: 'log',
+        successMessage:
+          'on:update event works as excepted with elapsed ' + elapsed
       });
+    })
+    .on('complete', () => {
       tests.push({
-        method: 'equal',
-        a: obj.y[1],
-        b: 'String test 100',
-        failMessage: 'ID: ObjY_26G'
+        method: 'log',
+        successMessage: 'on:complete event works as excepted'
       });
-      tests.push({
-        method: 'equal',
-        a: obj2.x,
-        b: 0,
-        failMessage: 'ID: ObjX_26Z'
-      });
-      tests.push({
-        method: 'equal',
-        a: arr1[0][0],
-        b: 100,
-        failMessage: 'ID: ObjA_27L'
-      });
-      tests.push({
-        method: 'equal',
-        a: arr1[1].f,
-        b: 200,
-        failMessage: 'ID: ObjF_27X'
-      });
-
-      update(1000);
-
-      tests.push({
-        method: 'equal',
-        a: obj.x,
-        b: 100,
-        failMessage: 'There something wrong with number interpolation',
-        successMessage: 'Number interpolation works as excepted'
-      });
-      tests.push({
-        method: 'equal',
-        a: obj.y[0],
-        b: 75,
-        failMessage: 'There something wrong with Array number interpolation',
-        successMessage: 'Array Number interpolation works as excepted'
-      });
-      tests.push({
-        method: 'equal',
-        a: obj.y[1],
-        b: 'String test 150',
-        failMessage: 'There something wrong with Array string interpolation',
-        successMessage: 'Array string interpolation works as excepted'
-      });
-      tests.push({
-        method: 'notEqual',
-        a: obj2.x,
-        b: 50,
-        failMessage:
-          'Easing not works properly or tween instance not handles easing function properly',
-        successMessage: 'Easing function works properly'
-      });
-      tests.push({
-        method: 'deepEqual',
-        a: deepArrayCopy(arr1),
-        b: [[50], { f: 150 }],
-        failMessage:
-          'Array-based tween failed due of internal processor/instance and/or something failed within core',
-        successMessage: 'Array-based tweens works properly'
-      });
-
-      update(2000);
-
-      tests.push({
-        method: 'equal',
-        a: obj.x,
-        b: 200,
-        failMessage: 'ID: ObjX_32R'
-      });
-      tests.push({
-        method: 'equal',
-        a: obj.y[0],
-        b: 100,
-        failMessage: 'ID: ObjY_33V'
-      });
-      tests.push({
-        method: 'equal',
-        a: obj.y[1],
-        b: 'String test 200',
-        failMessage: 'ID: ObjY_33S'
-      });
-      tests.push({
-        method: 'notEqual',
-        a: obj2.x,
-        b: 200,
-        failMessage: 'ID: ObjY_34I'
-      });
-      tests.push({
-        method: 'equal',
-        a: arr1[0][0],
-        b: 0,
-        failMessage: 'ID: ObjA_34P'
-      });
-      tests.push({
-        method: 'equal',
-        a: arr1[1].f,
-        b: 100,
-        failMessage: 'ID: ObjF_35T'
-      });
-
-      update(4000);
-
-      tests.push({
-        method: 'equal',
-        a: obj2.x,
-        b: 200,
-        failMessage: 'ID: ObjY_36K'
-      });
-
-      return tests;
     });
+  const tween2 = new Tween(obj2)
+    .to({ x: 200 }, 4000)
+    .easing(Easing.Elastic.InOut);
+  const tween3 = new Tween(arr1).to([[0], { f: 100 }], 2000);
+
+  tween1.start(0);
+  tween2.start(0);
+  tween3.start(0);
+
+  tests.push({
+    method: 'equal',
+    a: obj.x,
+    b: 0,
+    failMessage: 'ID: ObjX_24U'
+  });
+  tests.push({
+    method: 'equal',
+    a: obj.y[0],
+    b: 50,
+    failMessage: 'ID: ObjY_25C'
+  });
+  tests.push({
+    method: 'equal',
+    a: obj.y[1],
+    b: 'String test 100',
+    failMessage: 'ID: ObjY_26G'
+  });
+  tests.push({
+    method: 'equal',
+    a: obj2.x,
+    b: 0,
+    failMessage: 'ID: ObjX_26Z'
+  });
+  tests.push({
+    method: 'equal',
+    a: arr1[0][0],
+    b: 100,
+    failMessage: 'ID: ObjA_27L'
+  });
+  tests.push({
+    method: 'equal',
+    a: arr1[1].f,
+    b: 200,
+    failMessage: 'ID: ObjF_27X'
   });
 
-  tests.forEach((test) => {
+  update(1000);
+
+  tests.push({
+    method: 'equal',
+    a: obj.x,
+    b: 100,
+    failMessage: 'There something wrong with number interpolation',
+    successMessage: 'Number interpolation works as excepted'
+  });
+  tests.push({
+    method: 'equal',
+    a: obj.y[0],
+    b: 75,
+    failMessage: 'There something wrong with Array number interpolation',
+    successMessage: 'Array Number interpolation works as excepted'
+  });
+  tests.push({
+    method: 'equal',
+    a: obj.y[1],
+    b: 'String test 150',
+    failMessage: 'There something wrong with Array string interpolation',
+    successMessage: 'Array string interpolation works as excepted'
+  });
+  tests.push({
+    method: 'notEqual',
+    a: obj2.x,
+    b: 50,
+    failMessage:
+      'Easing not works properly or tween instance not handles easing function properly',
+    successMessage: 'Easing function works properly'
+  });
+  tests.push({
+    method: 'deepEqual',
+    a: deepArrayCopy(arr1),
+    b: [[50], { f: 150 }],
+    failMessage:
+      'Array-based tween failed due of internal processor/instance and/or something failed within core',
+    successMessage: 'Array-based tweens works properly'
+  });
+
+  update(2000);
+
+  tests.push({
+    method: 'equal',
+    a: obj.x,
+    b: 200,
+    failMessage: 'ID: ObjX_32R'
+  });
+  tests.push({
+    method: 'equal',
+    a: obj.y[0],
+    b: 100,
+    failMessage: 'ID: ObjY_33V'
+  });
+  tests.push({
+    method: 'equal',
+    a: obj.y[1],
+    b: 'String test 200',
+    failMessage: 'ID: ObjY_33S'
+  });
+  tests.push({
+    method: 'notEqual',
+    a: obj2.x,
+    b: 200,
+    failMessage: 'ID: ObjY_34I'
+  });
+  tests.push({
+    method: 'equal',
+    a: arr1[0][0],
+    b: 0,
+    failMessage: 'ID: ObjA_34P'
+  });
+  tests.push({
+    method: 'equal',
+    a: arr1[1].f,
+    b: 100,
+    failMessage: 'ID: ObjF_35T'
+  });
+
+  update(4000);
+
+  tests.push({
+    method: 'equal',
+    a: obj2.x,
+    b: 200,
+    failMessage: 'ID: ObjY_36K'
+  });
+
+  return tests;
+};
+
+/**
+ * Replays the assertions recorded by {@link bundleScenario}.
+ *
+ * @param tests - Recorded assertions
+ */
+const replay = (tests: Check[]): void => {
+  assert.ok(tests.length > 0, 'The scenario recorded no assertion');
+  for (const test of tests) {
     if (test.method === 'log') {
       assert.ok(true, test.successMessage);
-    } else {
-      assert[test.method](test.a, test.b, test.failMessage);
-      test.successMessage && assert.ok(true, test.successMessage);
+      continue;
     }
-  });
+    const message = test.failMessage ?? 'Bundle check failed';
+    switch (test.method) {
+      case 'equal':
+        assert.equal(test.a, test.b, message);
+        break;
+      case 'notEqual':
+        assert.notEqual(test.a, test.b, message);
+        break;
+      case 'deepEqual':
+        assert.deepEqual(test.a, test.b, message);
+        break;
+    }
+  }
+};
+
+/** Expression that runs the scenario where `TWEEN` is a global. */
+const scenarioSource = `JSON.stringify((${bundleScenario.toString()})(TWEEN))`;
+
+const bundlePath = path.join(import.meta.dirname, 'bundled/Tween.js');
+const bundle = existsSync(bundlePath) ? readFileSync(bundlePath, 'utf8') : null;
+const bundleMissing = 'bundled/Tween.js is missing: run `bun run build` first';
+
+await test('Script-tag bundle (isolated realm)', { skip: bundle === null && bundleMissing }, () => {
+  const context = vm.createContext({ setTimeout, clearTimeout, performance });
+  vm.runInContext(bundle as string, context, { filename: bundlePath });
+  replay(JSON.parse(vm.runInContext(scenarioSource, context)) as Check[]);
+});
+
+const chrome = bundle === null ? bundleMissing : await browserUnavailable();
+
+await test('Script-tag bundle (headless Chrome)', { skip: chrome }, async () => {
+  const result = await withPage(bundle as string, (page) =>
+    page.evaluate(scenarioSource)
+  );
+  replay(JSON.parse(result as string) as Check[]);
 });
 
 await describe('Timeline', () => {

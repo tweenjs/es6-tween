@@ -2,10 +2,31 @@
   "name": "es6tween-plugin-attr",
   "version": "0.0.9",
   "description": "Attributes Plugin for es6-tween",
-  "main": "attr.js",
+  "type": "module",
+  "main": "./dist/attr.js",
+  "module": "./dist/attr.js",
+  "types": "./dist/attr.d.ts",
+  "exports": {
+    ".": {
+      "source": "./attr.ts",
+      "types": "./dist/attr.d.ts",
+      "default": "./dist/attr.js"
+    },
+    "./package.json": "./package.json"
+  },
   "cdn": "attr.min.js",
+  "unpkg": "attr.min.js",
+  "jsdelivr": "attr.min.js",
+  "files": [
+    "dist",
+    "*.ts",
+    "attr.min.js"
+  ],
+  "sideEffects": true,
   "scripts": {
-    "prepublish": "uglifyjs attr.js -c -m -o attr.min.js"
+    "build": "bun run ../../scripts/build.ts es6tween-plugin-attr",
+    "typecheck": "tsc -p ../..",
+    "prepublishOnly": "bun run build"
   },
   "keywords": [
     "attr",
@@ -19,5 +40,13 @@
     "dom"
   ],
   "author": "dalisoft",
-  "license": "MIT"
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tweenjs/es6-tween.git",
+    "directory": "packages/es6tween-plugin-attr"
+  },
+  "peerDependencies": {
+    "es6-tween": "workspace:*"
+  }
 }

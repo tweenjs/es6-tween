@@ -2,9 +2,27 @@
   "name": "es6-tween",
   "version": "5.5.11",
   "description": "ES6 implementation of amazing tween.js",
-  "cdn": "bundled/Tween.min.js",
-  "main": "src/index.js",
   "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "cdn": "bundled/Tween.min.js",
+  "unpkg": "bundled/Tween.min.js",
+  "jsdelivr": "bundled/Tween.min.js",
+  "files": [
+    "dist",
+    "src",
+    "bundled"
+  ],
+  "sideEffects": false,
   "directories": {
     "example": "examples"
   },
@@ -13,20 +31,15 @@
     "url": "https://www.patreon.com/dalisoft"
   },
   "scripts": {
-    "source": "bun ",
-    "minify": "uglifyjs bundled/Tween.js -c -m -o bundled/Tween.min.js --source-map \"filename='bundled/Tween.min.js.map'\"",
-    "build": "npm run source && npm run minify",
-    "dev": "rollup -c -w",
-    "prepublishOnly": "npm run lint && npm run build",
-    "doc": "jsdoc --readme README.md --configure jsdoc.json",
-    "doc-md": "jsdoc2md src/** > API.md",
-    "test": "node --test",
-    "lint": "eslint ./src",
-    "lint-fix": "eslint ./src --fix"
+    "build": "bun run ../../scripts/build.ts es6-tween",
+    "typecheck": "tsc -p ../..",
+    "test": "node --test test.ts",
+    "prepublishOnly": "bun run build"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/tweenjs/es6-tween.git"
+    "url": "git+https://github.com/tweenjs/es6-tween.git",
+    "directory": "packages/es6-tween"
   },
   "keywords": [
     "tween",
@@ -42,5 +55,8 @@
   "bugs": {
     "url": "https://github.com/tweenjs/es6-tween/issues"
   },
-  "homepage": "https://es6-tween.js.org"
+  "homepage": "https://es6-tween.js.org",
+  "devDependencies": {
+    "puppeteer": "^26.0.0"
+  }
 }

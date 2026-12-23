@@ -2,10 +2,31 @@
   "name": "es6tween-plugin-three",
   "version": "0.0.7",
   "description": "3D Rendering engine plugin",
-  "main": "three.js",
+  "type": "module",
+  "main": "./dist/three.js",
+  "module": "./dist/three.js",
+  "types": "./dist/three.d.ts",
+  "exports": {
+    ".": {
+      "source": "./three.ts",
+      "types": "./dist/three.d.ts",
+      "default": "./dist/three.js"
+    },
+    "./package.json": "./package.json"
+  },
   "cdn": "three.min.js",
+  "unpkg": "three.min.js",
+  "jsdelivr": "three.min.js",
+  "files": [
+    "dist",
+    "*.ts",
+    "three.min.js"
+  ],
+  "sideEffects": true,
   "scripts": {
-    "prepublish": "uglifyjs three.js -c -m -o three.min.js"
+    "build": "bun run ../../scripts/build.ts es6tween-plugin-three",
+    "typecheck": "tsc -p ../..",
+    "prepublishOnly": "bun run build"
   },
   "keywords": [
     "rendering",
@@ -23,7 +44,12 @@
   ],
   "author": "dalisoft",
   "license": "MIT",
-  "devDependencies": {
-    "uglify-js": "^3.19.3"
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tweenjs/es6-tween.git",
+    "directory": "packages/es6tween-plugin-three"
+  },
+  "peerDependencies": {
+    "es6-tween": "workspace:*"
   }
 }

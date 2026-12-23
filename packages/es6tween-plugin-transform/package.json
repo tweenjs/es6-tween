@@ -2,10 +2,31 @@
   "name": "es6tween-plugin-transform",
   "version": "0.0.9-deprecated",
   "description": "CSS and SVG Transform Plugin with CSS Transform Origin support for es6-tween",
-  "main": "transform.js",
-  "cdn": "transform.js",
+  "type": "module",
+  "main": "./dist/transform.js",
+  "module": "./dist/transform.js",
+  "types": "./dist/transform.d.ts",
+  "exports": {
+    ".": {
+      "source": "./transform.ts",
+      "types": "./dist/transform.d.ts",
+      "default": "./dist/transform.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "cdn": "transform.min.js",
+  "unpkg": "transform.min.js",
+  "jsdelivr": "transform.min.js",
+  "files": [
+    "dist",
+    "*.ts",
+    "transform.min.js"
+  ],
+  "sideEffects": true,
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "build": "bun run ../../scripts/build.ts es6tween-plugin-transform",
+    "typecheck": "tsc -p ../..",
+    "prepublishOnly": "bun run build"
   },
   "keywords": [
     "transform",
@@ -23,5 +44,13 @@
     "css transform"
   ],
   "author": "dalisoft",
-  "license": "MIT"
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tweenjs/es6-tween.git",
+    "directory": "packages/es6tween-plugin-transform"
+  },
+  "peerDependencies": {
+    "es6-tween": "workspace:*"
+  }
 }

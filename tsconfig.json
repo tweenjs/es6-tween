@@ -1,59 +1,41 @@
 {
-  "include": ["packages"],
-  "exclude": ["node_modules"],
+  "include": ["packages", "scripts", "test"],
+  "exclude": ["**/node_modules", "**/dist", "**/bundled"],
   "compilerOptions": {
-    "target": "es2017",
-    "module": "es2022",
-    "lib": ["ESNext"],
-    "allowJs": false,
-    "incremental": true,
-    "checkJs": false,
-    // "jsx": "preserve",
-    // "declaration": true,
-    // "declarationMap": true,
-    // "sourceMap": true,
-    // "outFile": "./",
-    // "outDir": "./",
-    // "rootDir": "./",
-    // "composite": true,
-    "removeComments": true,
-    "noEmit": true,
-    // "importHelpers": true,
-    // "downlevelIteration": true,
-    // "isolatedModules": true,
+    /* Language & environment */
+    "target": "es2022",
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "types": ["bun"],
+    "customConditions": ["source"],
 
+    /* Modules: sources are plain ESM that runs untranspiled (type stripping) */
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": true,
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
+    "isolatedModules": true,
+    "allowJs": false,
+    "checkJs": false,
+
+    /* Emit: type-check only, see tsconfig.build.json for declarations */
+    "noEmit": true,
+    "incremental": true,
+    "tsBuildInfoFile": "node_modules/.cache/tsconfig.tsbuildinfo",
+
+    /* Strictness: every flag on, so types are precise enough to port from */
     "strict": true,
-    "alwaysStrict": true,
-    "noImplicitAny": true,
-    "noImplicitThis": true,
     "noImplicitReturns": true,
+    "noImplicitOverride": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "strictNullChecks": true,
-    "strictPropertyInitialization": true,
-    "strictFunctionTypes": true,
-    "strictBindCallApply": true,
     "noFallthroughCasesInSwitch": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "isolatedDeclarations": true,
+    "declaration": true,
     "forceConsistentCasingInFileNames": true,
-
-    "moduleResolution": "bundler",
-    // "baseUrl": "src" ,
-    // "paths": {},
-    // "rootDirs": [],
-    // "typeRoots": [],
-    "types": ["bun"],
-    "allowSyntheticDefaultImports": true,
-    "allowImportingTsExtensions": true,
-    "esModuleInterop": true,
-    // "preserveSymlinks": true,
-
-    // "sourceRoot": "./src" ,
-    // "mapRoot": "maps" ,
-    // "sourceMap": true,
-    "inlineSourceMap": true
-    // "inlineSources": false
-
-    // "experimentalDecorators": true,
-    // "emitDecoratorMetadata": true,
+    "skipLibCheck": true
   }
 }

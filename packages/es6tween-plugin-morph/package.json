@@ -2,12 +2,32 @@
   "name": "es6tween-plugin-morph",
   "version": "0.0.21",
   "description": "SVG Shape Morphing Plugin for es6-tween",
-  "main": "morph.js",
-  "module": "morph.esmodule.js",
+  "type": "module",
+  "main": "./dist/morph.js",
+  "module": "./dist/morph.js",
+  "types": "./dist/morph.d.ts",
+  "exports": {
+    ".": {
+      "source": "./morph.ts",
+      "types": "./dist/morph.d.ts",
+      "default": "./dist/morph.js"
+    },
+    "./package.json": "./package.json"
+  },
   "cdn": "morph.min.js",
+  "unpkg": "morph.min.js",
+  "jsdelivr": "morph.min.js",
+  "files": [
+    "dist",
+    "*.ts",
+    "js",
+    "morph.min.js"
+  ],
+  "sideEffects": true,
   "scripts": {
-    "prepublishOnly": "rollup -c && standard morph.esmodule.js --fix && uglifyjs morph.js -c -m -o morph.min.js",
-    "dev": "rollup -c -w"
+    "build": "bun run ../../scripts/build.ts es6tween-plugin-morph",
+    "typecheck": "tsc -p ../..",
+    "prepublishOnly": "bun run build"
   },
   "keywords": [
     "morph",
@@ -22,10 +42,17 @@
   ],
   "author": "dalisoft",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tweenjs/es6-tween.git",
+    "directory": "packages/es6tween-plugin-morph"
+  },
   "dependencies": {
-    "es6-tween": "^5.2.2",
     "flubber": "^0.4.2",
     "points.js": "^1.1.6",
     "svg-points": "^6.0.1"
+  },
+  "peerDependencies": {
+    "es6-tween": "workspace:*"
   }
 }

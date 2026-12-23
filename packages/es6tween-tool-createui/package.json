@@ -2,10 +2,32 @@
   "name": "es6tween-tool-createui",
   "version": "0.0.12",
   "description": "UI Tool for managing es6-tween tween",
-  "main": "createui.js",
+  "type": "module",
+  "main": "./dist/createui.js",
+  "module": "./dist/createui.js",
+  "types": "./dist/createui.d.ts",
+  "exports": {
+    ".": {
+      "source": "./createui.ts",
+      "types": "./dist/createui.d.ts",
+      "default": "./dist/createui.js"
+    },
+    "./package.json": "./package.json"
+  },
   "cdn": "createui.min.js",
+  "unpkg": "createui.min.js",
+  "jsdelivr": "createui.min.js",
+  "files": [
+    "dist",
+    "*.ts",
+    "createui.min.js",
+    "createui.css"
+  ],
+  "sideEffects": true,
   "scripts": {
-    "prepublish": "uglifyjs createui.js -c -m -o createui.min.js && uglifycss createui.css > createui.min.css"
+    "build": "bun run ../../scripts/build.ts es6tween-tool-createui",
+    "typecheck": "tsc -p ../..",
+    "prepublishOnly": "bun run build"
   },
   "keywords": [
     "ui",
@@ -21,8 +43,12 @@
   ],
   "author": "dalisoft",
   "license": "GPL-3.0",
-  "devDependencies": {
-    "uglify-js": "^3.19.3",
-    "uglifycss": "0.0.29"
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tweenjs/es6-tween.git",
+    "directory": "packages/es6tween-tool-createui"
+  },
+  "peerDependencies": {
+    "es6-tween": "workspace:*"
   }
 }

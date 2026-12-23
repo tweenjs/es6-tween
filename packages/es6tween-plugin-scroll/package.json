@@ -2,10 +2,31 @@
   "name": "es6tween-plugin-scroll",
   "version": "0.0.13",
   "description": "Scroll Plugin for es6-tween",
-  "main": "scroll.js",
+  "type": "module",
+  "main": "./dist/scroll.js",
+  "module": "./dist/scroll.js",
+  "types": "./dist/scroll.d.ts",
+  "exports": {
+    ".": {
+      "source": "./scroll.ts",
+      "types": "./dist/scroll.d.ts",
+      "default": "./dist/scroll.js"
+    },
+    "./package.json": "./package.json"
+  },
   "cdn": "scroll.min.js",
+  "unpkg": "scroll.min.js",
+  "jsdelivr": "scroll.min.js",
+  "files": [
+    "dist",
+    "*.ts",
+    "scroll.min.js"
+  ],
+  "sideEffects": true,
   "scripts": {
-    "prepublish": "uglifyjs scroll.js -c -m -o scroll.min.js"
+    "build": "bun run ../../scripts/build.ts es6tween-plugin-scroll",
+    "typecheck": "tsc -p ../..",
+    "prepublishOnly": "bun run build"
   },
   "keywords": [
     "scroll",
@@ -21,7 +42,12 @@
   ],
   "author": "dalisoft",
   "license": "MIT",
-  "devDependencies": {
-    "uglify-js": "^3.19.3"
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tweenjs/es6-tween.git",
+    "directory": "packages/es6tween-plugin-scroll"
+  },
+  "peerDependencies": {
+    "es6-tween": "workspace:*"
   }
 }

@@ -2,10 +2,31 @@
   "name": "es6tween-plugin-typer",
   "version": "0.0.11",
   "description": "Text ticker/typer animation for crazy things",
-  "main": "typer.js",
+  "type": "module",
+  "main": "./dist/typer.js",
+  "module": "./dist/typer.js",
+  "types": "./dist/typer.d.ts",
+  "exports": {
+    ".": {
+      "source": "./typer.ts",
+      "types": "./dist/typer.d.ts",
+      "default": "./dist/typer.js"
+    },
+    "./package.json": "./package.json"
+  },
   "cdn": "typer.min.js",
+  "unpkg": "typer.min.js",
+  "jsdelivr": "typer.min.js",
+  "files": [
+    "dist",
+    "*.ts",
+    "typer.min.js"
+  ],
+  "sideEffects": true,
   "scripts": {
-    "prepublish": "uglifyjs typer.js -c -m -o typer.min.js"
+    "build": "bun run ../../scripts/build.ts es6tween-plugin-typer",
+    "typecheck": "tsc -p ../..",
+    "prepublishOnly": "bun run build"
   },
   "keywords": [
     "text",
@@ -23,7 +44,12 @@
   ],
   "author": "dalisoft",
   "license": "MIT",
-  "devDependencies": {
-    "uglify-js": "^3.19.3"
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tweenjs/es6-tween.git",
+    "directory": "packages/es6tween-plugin-typer"
+  },
+  "peerDependencies": {
+    "es6-tween": "workspace:*"
   }
 }

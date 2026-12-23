@@ -2,10 +2,31 @@
   "name": "es6tween-physics",
   "version": "0.0.4",
   "description": "Physics easing for es6-tween",
-  "main": "physics.js",
+  "type": "module",
+  "main": "./dist/physics.js",
+  "module": "./dist/physics.js",
+  "types": "./dist/physics.d.ts",
+  "exports": {
+    ".": {
+      "source": "./physics.ts",
+      "types": "./dist/physics.d.ts",
+      "default": "./dist/physics.js"
+    },
+    "./package.json": "./package.json"
+  },
   "cdn": "physics.min.js",
+  "unpkg": "physics.min.js",
+  "jsdelivr": "physics.min.js",
+  "files": [
+    "dist",
+    "*.ts",
+    "physics.min.js"
+  ],
+  "sideEffects": false,
   "scripts": {
-    "prepublishOnly": "npx uglifyjs physics.js -c -m -o physics.min.js"
+    "build": "bun run ../../scripts/build.ts es6tween-physics",
+    "typecheck": "tsc -p ../..",
+    "prepublishOnly": "bun run build"
   },
   "keywords": [
     "es6-tween",
@@ -13,7 +34,9 @@
   ],
   "author": "dalisoft",
   "license": "MIT",
-  "devDependencies": {
-    "uglify-es": "^3.3.9"
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tweenjs/es6-tween.git",
+    "directory": "packages/es6tween-physics"
   }
 }

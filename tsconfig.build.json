@@ -1,0 +1,18 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["packages"],
+  "exclude": [
+    "**/node_modules",
+    "**/dist",
+    "**/bundled",
+    "**/*.min.js",
+    "packages/es6-tween/test.ts",
+    "packages/es6-tween/withPage.ts"
+  ],
+  "compilerOptions": {
+    "noEmit": false,
+    "incremental": false,
+    "rootDir": "packages",
+    "outDir": ".build"
+  }
+}

@@ -2,10 +2,31 @@
   "name": "es6tween-parser-html",
   "version": "0.1.0",
   "description": "Executing Tweening via HTML Attribute and JSON Plugin",
-  "main": "exechtml.js",
   "type": "module",
+  "main": "./dist/exechtml.js",
+  "module": "./dist/exechtml.js",
+  "types": "./dist/exechtml.d.ts",
+  "exports": {
+    ".": {
+      "source": "./exechtml.ts",
+      "types": "./dist/exechtml.d.ts",
+      "default": "./dist/exechtml.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "cdn": "exechtml.min.js",
+  "unpkg": "exechtml.min.js",
+  "jsdelivr": "exechtml.min.js",
+  "files": [
+    "dist",
+    "*.ts",
+    "exechtml.min.js"
+  ],
+  "sideEffects": true,
   "scripts": {
-    "prepublish": "uglifyjs exechtml.js -c -m -o exechtml.min.js"
+    "build": "bun run ../../scripts/build.ts es6tween-parser-html",
+    "typecheck": "tsc -p ../..",
+    "prepublishOnly": "bun run build"
   },
   "keywords": [
     "html",
@@ -23,9 +44,14 @@
     "svg",
     "dom"
   ],
+  "author": "dalisoft",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tweenjs/es6-tween.git",
+    "directory": "packages/es6tween-parser-html"
+  },
   "peerDependencies": {
     "es6-tween": "workspace:*"
-  },
-  "author": "dalisoft",
-  "license": "MIT"
+  }
 }

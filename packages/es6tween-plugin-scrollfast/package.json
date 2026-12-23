@@ -2,10 +2,31 @@
   "name": "es6tween-plugin-scrollfast",
   "version": "0.0.5",
   "description": "Scrolling using CSS3 transform",
-  "main": "scrollfast.js",
+  "type": "module",
+  "main": "./dist/scrollfast.js",
+  "module": "./dist/scrollfast.js",
+  "types": "./dist/scrollfast.d.ts",
+  "exports": {
+    ".": {
+      "source": "./scrollfast.ts",
+      "types": "./dist/scrollfast.d.ts",
+      "default": "./dist/scrollfast.js"
+    },
+    "./package.json": "./package.json"
+  },
   "cdn": "scrollfast.min.js",
+  "unpkg": "scrollfast.min.js",
+  "jsdelivr": "scrollfast.min.js",
+  "files": [
+    "dist",
+    "*.ts",
+    "scrollfast.min.js"
+  ],
+  "sideEffects": true,
   "scripts": {
-    "prepublish": "uglifyjs scrollfast.js -c -m -o scrollfast.min.js"
+    "build": "bun run ../../scripts/build.ts es6tween-plugin-scrollfast",
+    "typecheck": "tsc -p ../..",
+    "prepublishOnly": "bun run build"
   },
   "keywords": [
     "scroll",
@@ -22,7 +43,12 @@
   ],
   "author": "dalisoft",
   "license": "MIT",
-  "devDependencies": {
-    "uglify-js": "^3.19.3"
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tweenjs/es6-tween.git",
+    "directory": "packages/es6tween-plugin-scrollfast"
+  },
+  "peerDependencies": {
+    "es6-tween": "workspace:*"
   }
 }

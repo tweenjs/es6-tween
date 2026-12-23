@@ -2,10 +2,31 @@
   "name": "es6tween-plugin-keyframe",
   "version": "1.0.2",
   "description": "Use CSS-keyframes in es6-tween to get more powerful control, better browser support and maybe faster performance (not always)",
-  "main": "keyframe.js",
+  "type": "module",
+  "main": "./dist/keyframe.js",
+  "module": "./dist/keyframe.js",
+  "types": "./dist/keyframe.d.ts",
+  "exports": {
+    ".": {
+      "source": "./keyframe.ts",
+      "types": "./dist/keyframe.d.ts",
+      "default": "./dist/keyframe.js"
+    },
+    "./package.json": "./package.json"
+  },
   "cdn": "keyframe.min.js",
+  "unpkg": "keyframe.min.js",
+  "jsdelivr": "keyframe.min.js",
+  "files": [
+    "dist",
+    "*.ts",
+    "keyframe.min.js"
+  ],
+  "sideEffects": true,
   "scripts": {
-    "prepublish": "uglifyjs keyframe.js -c -m -o keyframe.min.js"
+    "build": "bun run ../../scripts/build.ts es6tween-plugin-keyframe",
+    "typecheck": "tsc -p ../..",
+    "prepublishOnly": "bun run build"
   },
   "keywords": [
     "keyframe",
@@ -27,7 +48,12 @@
   ],
   "author": "dalisoft",
   "license": "MIT",
-  "devDependencies": {
-    "uglify-js": "^3.19.3"
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tweenjs/es6-tween.git",
+    "directory": "packages/es6tween-plugin-keyframe"
+  },
+  "peerDependencies": {
+    "es6-tween": "workspace:*"
   }
 }
