@@ -938,13 +938,39 @@ export function recompose(
 // {'scale.x.y.z':'VALUE'} => {scale:{x:{y:{z:'VALUE'}}}}
 // Only works for 3-level parsing, after 3-level, parsing dot-notation not works as it's not affects
 /**
- * Splits a property path at `.` and `[`, keeping the separators.
+ * Splits a property path at `.` and `[`, keeping the separators, after
+ * dropping every `]`: `"a.b[0]"` becomes `["a", ".", "b", "[", "0"]`.
+ *
+ * Gives exactly what `path.replace(/\]/g, '').split(/([.[])/g)` gives, empty
+ * pieces included, but in one scan of the code units: no intermediate string
+ * without the brackets and no regular-expression split.
+ *
+ * @param path - Key in dot/bracket notation
+ * @returns The names and separators of the path, in order
  */
-const propRegExp = /([.[])/g;
-/**
- * Matches the closing bracket of an index in a property path.
- */
-const replaceBrace = /\]/g;
+const splitPath = (path: string): string[] => {
+  const tokens: string[] = [];
+  let piece = '';
+  // Start of the run of plain code units not yet appended to `piece`
+  let from = 0;
+  for (let i = 0, len = path.length; i < len; i++) {
+    const code = path.charCodeAt(i);
+    // 46 is `.`, 91 is `[`, 93 is `]`
+    if (code === 46 || code === 91) {
+      // One element per `push`, and no concatenation when no `]` was
+      // dropped: both keep JavaScriptCore on its fast paths
+      tokens.push(piece === '' ? path.slice(from, i) : piece + path.slice(from, i));
+      tokens.push(code === 46 ? '.' : '[');
+      piece = '';
+      from = i + 1;
+    } else if (code === 93) {
+      piece += path.slice(from, i);
+      from = i + 1;
+    }
+  }
+  tokens.push(piece === '' ? path.slice(from) : piece + path.slice(from));
+  return tokens;
+};
 /**
  * Moves the value stored under a dot/bracket notation key to its nested
  * location: `{'a.b': 1}` becomes `{a: {b: 1}}`.
@@ -959,7 +985,7 @@ const propExtract = function (
 ): TweenValue {
   const root = bag(obj);
   const value = root[property];
-  const props = property.replace(replaceBrace, '').split(propRegExp);
+  const props = splitPath(property);
   const propsLastIndex = props.length - 1;
   let lastArr = Array.isArray(obj);
   let lastObj = typeof obj === 'object' && !lastArr;

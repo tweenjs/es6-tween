@@ -187,6 +187,21 @@ const bag = (container: TweenContainer): TweenRecord =>
 const relative = (value: string): number =>
   parseFloat(value[0] + value.substr(2));
 
+/**
+ * Reads one argument of an array-valued option, as the former destructuring
+ * `[arg1 = null, ...] = option` did: missing or `undefined` entries become
+ * `null`. Indexed reads replace the array iterator protocol, so no iterator
+ * object and no wrapper array are allocated per option.
+ *
+ * @param list - Arguments given for the option
+ * @param index - Position of the argument
+ * @returns The argument, or `null` when it is missing
+ */
+const optionArg = (list: unknown[], index: number): unknown => {
+  const value = index < list.length ? list[index] : undefined;
+  return value === undefined ? null : value;
+};
+
 /** A node that is certainly a node: it carries a `nodeType`. */
 interface DomNode extends TweenNode {
   nodeType: number;
@@ -806,9 +821,19 @@ class Tween<
         const method = methods[prop];
         if (typeof method === 'function') {
           const option = duration[prop];
-          const [arg1 = null, arg2 = null, arg3 = null, arg4 = null]: unknown[] =
-            Array.isArray(option) ? option : [option];
-          method.call(this, arg1, arg2, arg3, arg4);
+          if (Array.isArray(option)) {
+            const list: unknown[] = option;
+            method.call(
+              this,
+              optionArg(list, 0),
+              optionArg(list, 1),
+              optionArg(list, 2),
+              optionArg(list, 3)
+            );
+          } else {
+            // A single value is the first argument, the rest are `null`
+            method.call(this, option === undefined ? null : option, null, null, null);
+          }
         }
       }
     }
