@@ -56,6 +56,33 @@ const AttrInfo = {
   targ: 'anim-target'
 } as const;
 
+/** Most dotted paths whose split parts are kept by {@link splitPath}. */
+const PATH_CACHE_LIMIT = 512;
+
+/**
+ * Split parts of the dotted paths seen so far. Reusing the same part strings
+ * lets the engine skip hashing fresh key strings on every lookup; only the
+ * split is cached, the lookups themselves still run every time.
+ */
+const pathCache = new Map<string, string[]>();
+
+/**
+ * Splits a dotted path into its parts, reusing the parts of an earlier call.
+ *
+ * @param value - Dotted path
+ * @returns The parts, as `value.split('.')`; the array must not be modified
+ */
+const splitPath = function (value: string): string[] {
+  let parts = pathCache.get(value);
+  if (parts === undefined) {
+    parts = value.split('.');
+    if (pathCache.size < PATH_CACHE_LIMIT) {
+      pathCache.set(value, parts);
+    }
+  }
+  return parts;
+};
+
 /**
  * Resolves a dotted path (`"Quadratic.InOut"`) in an object.
  *
@@ -68,14 +95,22 @@ const _parseDot = function (
   value: string,
   targ: Record<string, unknown>
 ): unknown {
-  if (value.indexOf('.') !== -1) {
-    const values = value.split('.');
-    const t = values.shift() as string;
+  // One part means no dot: the cached split replaces a second scan
+  const values = splitPath(value);
+  if (values.length !== 1) {
+    const t = values[0] as string;
+    // `targ[t]` is read twice, as before, in case it is a getter
     if (targ[t] !== undefined) {
-      return values.reduce(function (prev: unknown, curr: string): unknown {
+      let prev: unknown = targ[t];
+      for (let i = 1, len = values.length; i < len; i++) {
+        // named `prev[curr]` as before: Bun quotes the expression in errors
+        const curr = values[i] as string;
         const next = (prev as Record<string, unknown>)[curr];
-        return next !== undefined ? next : prev;
-      }, targ[t]);
+        if (next !== undefined) {
+          prev = next;
+        }
+      }
+      return prev;
     }
     return targ;
   }
@@ -88,7 +123,46 @@ const JSONTypes: Record<string, number | boolean> = {
   false: false,
   NaN: NaN
 };
-const alphaTypes = /[A-Za-z]/;
+
+/** {@link scanString} flag: an ASCII letter, like `/[A-Za-z]/`. */
+const HAS_ALPHA = 1;
+/** {@link scanString} flag: a `.`. */
+const HAS_DOT = 2;
+/** {@link scanString} flag: a `,`. */
+const HAS_COMMA = 4;
+/** {@link scanString} flag: the substring `In` or `Out`. */
+const HAS_IN_OUT = 8;
+
+/**
+ * Finds, in one pass over the characters, what {@link getTypeFromString}
+ * used to find with a regular expression and four `indexOf` calls.
+ *
+ * @param v - String to scan
+ * @returns The `HAS_*` flags of the string
+ */
+const scanString = function (v: string): number {
+  let flags = 0;
+  for (let i = 0, len = v.length; i < len; i++) {
+    const c = v.charCodeAt(i);
+    if (c === 46) {
+      flags |= HAS_DOT;
+    } else if (c === 44) {
+      flags |= HAS_COMMA;
+    } else if ((c | 32) >= 97 && (c | 32) <= 122) {
+      // `c | 32` lowercases A-Z and is above 122 for any code unit above 127
+      flags |= HAS_ALPHA;
+      if (
+        (c === 73 && v.charCodeAt(i + 1) === 110) ||
+        (c === 79 &&
+          v.charCodeAt(i + 1) === 117 &&
+          v.charCodeAt(i + 2) === 116)
+      ) {
+        flags |= HAS_IN_OUT;
+      }
+    }
+  }
+  return flags;
+};
 
 /**
  * Parses an option written as a string: numbers, `Infinity`, booleans,
@@ -102,17 +176,19 @@ const getTypeFromString = function (v: unknown): unknown {
     return v;
   }
   const known = JSONTypes[v];
-  return known !== undefined
-    ? known
-    : !alphaTypes.test(v)
-      ? parseFloat(v)
-      : v.indexOf('.') !== -1 && v.indexOf(',') === -1
-        ? v.indexOf('In') !== -1 || v.indexOf('Out') !== -1
-          ? _parseDot(v, Easing as unknown as Record<string, unknown>)
-          : v
-        : v.indexOf(',') !== -1
-          ? v.split(',').map(getTypeFromString)
-          : v;
+  if (known !== undefined) {
+    return known;
+  }
+  const flags = scanString(v);
+  return (flags & HAS_ALPHA) === 0
+    ? parseFloat(v)
+    : (flags & (HAS_DOT | HAS_COMMA)) === HAS_DOT
+      ? (flags & HAS_IN_OUT) !== 0
+        ? _parseDot(v, Easing as unknown as Record<string, unknown>)
+        : v
+      : (flags & HAS_COMMA) !== 0
+        ? v.split(',').map(getTypeFromString)
+        : v;
 };
 
 /**
@@ -214,27 +290,36 @@ export function parseAttributes(): void {
   const allElem = document.querySelectorAll('*');
   for (let i = 0, len = allElem.length; i < len; i++) {
     const originalTarget = allElem[i] as Element;
-    const attrOn = originalTarget.getAttribute(AttrInfo.onEv);
-    const attrTarget = originalTarget.getAttribute(AttrInfo.targ);
 
+    // Parsed in the same order as always, so the same attribute throws
+    // first; `anim-on` and `anim-target` are only read for animated elements
     const _from = parseAttribute<TweenValues>(
       originalTarget.getAttribute(AttrInfo.from)
     );
     const _to = parseAttribute<TweenValues>(
       originalTarget.getAttribute(AttrInfo.to)
     );
-    const _opts =
-      parseAttribute<RawOptions>(originalTarget.getAttribute(AttrInfo.opts)) ||
-      {};
+    const rawOpts = parseAttribute<RawOptions>(
+      originalTarget.getAttribute(AttrInfo.opts)
+    );
 
     if (!_from && !_to) {
       continue;
     }
 
+    const attrOn = originalTarget.getAttribute(AttrInfo.onEv);
+    const attrTarget = originalTarget.getAttribute(AttrInfo.targ);
     const elem: Target | null = attrTarget
       ? Selector(attrTarget, true)
       : originalTarget;
-    runTween(elem, _from, _to, parseOptions(_opts), originalTarget, attrOn);
+    runTween(
+      elem,
+      _from,
+      _to,
+      parseOptions(rawOpts || {}),
+      originalTarget,
+      attrOn
+    );
   }
 }
 
