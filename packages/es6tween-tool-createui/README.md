@@ -4,9 +4,10 @@
 
 See [demo at here](https://codepen.io/dalisoft/pen/boBNaV)
 
-```javascript
-import 'es6tween-tool-createui';
-import { Tween, createUi } from 'es6-tween';
+```ts
+import { Tween } from 'es6-tween';
+import 'es6tween-plugin-attr';
+import { createUi } from 'es6tween-tool-createui';
 
 let tween = new Tween(document.querySelector('#myCircleSVG'), {
   attr: { r: 50 }

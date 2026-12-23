@@ -9,7 +9,7 @@
 
 ```javascript
 import { Tween } from 'es6-tween';
-import 'es6-tween-plugin-morph';
+import 'es6tween-plugin-morph';
 
 let tween = new Tween(document.querySelector('#myPath'), {morph:{shape:'#circleSVGShape'}).to({morph:{shape:'#rectSVGShape'}}, 2000).start();
 ```

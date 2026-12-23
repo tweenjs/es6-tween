@@ -4,7 +4,7 @@
 
 ```javascript
 import { Tween } from 'es6-tween';
-import 'es6-tween-plugin-scroll';
+import 'es6tween-plugin-scroll';
 
 let tween = new Tween(document.querySelector('#myBody'), {
   scrollTop: 200 /*optional*/,

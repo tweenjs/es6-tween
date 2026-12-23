@@ -4,7 +4,7 @@
 
 ```javascript
 import { Tween } from 'es6-tween';
-import 'es6-tween-plugin-draw';
+import 'es6tween-plugin-draw';
 
 let tween = new Tween(document.querySelector('#myCircleSVG'), {
   draw: '0 100%'
@@ -17,7 +17,7 @@ let tween = new Tween(document.querySelector('#myCircleSVG'), {
 
 ```javascript
 import { Tween } from 'es6-tween';
-import 'es6-tween-plugin-draw';
+import 'es6tween-plugin-draw';
 
 let tween = new Tween(document.querySelector('#myCircleSVG'), {
   /* any yours */
@@ -30,7 +30,7 @@ let tween = new Tween(document.querySelector('#myCircleSVG'), {
 
 ```javascript
 import { Tween } from 'es6-tween';
-import 'es6-tween-plugin-draw';
+import 'es6tween-plugin-draw';
 
 let tween = new Tween(document.querySelector('#myPathShape'), {
   /* any yours */

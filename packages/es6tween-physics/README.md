@@ -2,11 +2,22 @@
 
 ### Usage
 
-```javascript
-const physics = require('es6tween-physics');
+```ts
+import { spring, gravity, bezier, type SpringOptions } from 'es6tween-physics';
 
-tween.easing(physics.spring()); // tween.easing(physics.spring({ friction: 20 }));
+const options: SpringOptions = { friction: 300 };
+
+tween.easing(spring()); // defaults
+tween.easing(spring(options));
+tween.easing(gravity({ bounciness: 600 }));
+
+// Defaults can be changed for every later call
+spring.defaults.frequency = 200;
 ```
+
+Factories: `spring`, `bounce`, `gravity`, `forceWithGravity`, `bezier`,
+`easeInOut`, `easeIn`, `easeOut`. The default export holds all of them, and
+the script-tag build (`physics.min.js`) exposes it as the global `Physics`.
 
 ### API
 

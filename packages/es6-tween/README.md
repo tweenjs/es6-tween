@@ -21,7 +21,7 @@
 
 ## Docs
 
-- [API documentation](./API.md)
+- API reference: TSDoc in [`src/`](./src), shipped as `dist/*.d.ts`
 - [Wiki page](https://github.com/tweenjs/es6-tween/wiki)
 
 ```javascript
@@ -69,6 +69,93 @@ Download the [library](https://unpkg.com/es6-tween/bundled/Tween.js) and include
 
 <!-- npmcdn -->
 <script src="https://npmcdn.com/es6-tween"></script>
+```
+
+## TypeScript
+
+The library is written in strict TypeScript and ships its declarations; no
+`@types` package is needed. Every module exports the types it defines, and
+they are all re-exported from the entry point.
+
+```ts
+import {
+  Easing,
+  Timeline,
+  Tween,
+  autoPlay,
+  type EasingFunction,
+  type TweenOptions,
+  type TweenPlugin
+} from "es6-tween";
+
+autoPlay(true);
+
+interface Coords {
+  x: number;
+  y: number;
+}
+
+// The tweened object types the tween: listeners receive `Coords`
+const tween = new Tween<Coords>({ x: 0, y: 0 })
+  .to({ x: 100, y: 100 }, 1000)
+  .easing(Easing.Quadratic.InOut)
+  .on("update", ({ x, y }, elapsed) => {
+    console.log(`x: ${x}, y: ${y}, progress: ${elapsed}`);
+  })
+  .start();
+
+// Options can be given as an object instead of chained calls
+const options: TweenOptions = { duration: 500, delay: 100, repeat: 1, yoyo: true };
+Tween.fromTo(null, { x: 0 }, { x: 10 }, options).start();
+
+// Timelines drive several tweens
+new Timeline({ duration: 1000, stagger: 100 })
+  .to([{ x: 0 }, { x: 0 }], { x: 200 })
+  .start();
+```
+
+| Module             | Values                                    | Types                                                                    |
+| ------------------ | ----------------------------------------- | ------------------------------------------------------------------------ |
+| `Tween.ts`         | `Tween`                                   | `TweenOptions`, `TweenEventMap`, `EventMap`, `Updater`, `TweenRenderer`  |
+| `Timeline.ts`      | `Timeline`                                | `TimelineParams`, `TimelineEventMap`, `TimelineMode`                     |
+| `Easing.ts`        | `Easing`                                  | `EasingFunction`, `EasingMap`, `EasingInput`, `EasingCollection`         |
+| `Interpolation.ts` | `Interpolation`                           | `InterpolationFunction`, `InterpolationMap`, `InterpolationInput`        |
+| `Interpolator.ts`  | `Interpolator`                            | `InterpolatorFunction`                                                   |
+| `core.ts`          | `update`, `autoPlay`, `Plugins`, `now`, … | `Ticker`, `TweenPlugin`, `PluginTween`                                   |
+| `constants.ts`     | —                                         | `TweenValue`, `TweenRecord`, `TweenList`, `TweenFunction`                |
+| `selector.ts`      | `Selector`                                | `SelectorInput`, `SelectorList`, `TweenNode`                             |
+
+### Writing a plug-in
+
+A plug-in handles one property of the tweened values. `TweenPlugin<State, Value>`
+types the state it keeps on the tween (`this`) and the value of its property:
+
+```ts
+import { Plugins, type TweenPlugin } from "es6-tween";
+
+interface LogState {
+  prefix: string;
+}
+
+const log: TweenPlugin<LogState, number> = {
+  init(start, end, property) {
+    this.prefix = `${property}: ${start} → ${end}`;
+  },
+  update(currentValue, start, end, value) {
+    console.log(this.prefix, value);
+  }
+};
+
+Plugins.log = log;
+```
+
+### Development
+
+```sh
+bun install
+bun run typecheck   # tsc (TypeScript 7), strict
+bun run build       # dist/ (ES modules + declarations) and script-tag bundles
+bun run test        # unit tests + bundle tests
 ```
 
 ### More advanced users might want to

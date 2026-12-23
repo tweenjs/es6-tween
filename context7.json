@@ -1,0 +1,26 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "es6-tween",
+  "description": "Tweening and timeline animation library written in strict TypeScript, with plug-ins for DOM/SVG rendering, attributes, scrolling, morphing, drawing and physics easings.",
+  "folders": ["packages"],
+  "excludeFolders": [
+    "**/node_modules",
+    "**/dist",
+    "**/bundled",
+    "examples",
+    "performance",
+    "logo"
+  ],
+  "excludeFiles": ["CODE_OF_CONDUCT.md", "CONTRIBUTING.md", "LICENSE"],
+  "rules": [
+    "Use the ES module API with named imports: import { Tween, Timeline, Easing, autoPlay } from 'es6-tween'. The TWEEN global only exists in script-tag builds (bundled/Tween.min.js).",
+    "Call autoPlay(true) once, or call update(time) from your own requestAnimationFrame loop; tweens do not advance otherwise.",
+    "Type the tweened object with the generic parameter: new Tween<Coords>({ x: 0, y: 0 }). Event listeners then receive that type.",
+    "Listen to events with tween.on('update' | 'start' | 'complete' | 'repeat' | 'reverse' | 'pause' | 'play' | 'stop' | 'restart' | 'seek', listener); there are no onUpdate()/onComplete() methods.",
+    "Durations, delays and times are in milliseconds.",
+    "Plug-in packages are named es6tween-plugin-<name> (no hyphen after 'es6') and register themselves when imported: import 'es6tween-plugin-render'.",
+    "To tween DOM or SVG elements, import 'es6tween-plugin-render' and pass the element (or a CSS selector) as the first argument: new Tween(node, { x: 0 }).to({ x: 100 }, 1000). The css and transform plug-ins are deprecated.",
+    "Custom plug-ins are objects typed TweenPlugin<State, Value> assigned to Plugins[propertyName]; their init/update hooks receive the tween as `this`.",
+    "Types are exported from the entry point next to the values (TweenOptions, EasingFunction, TimelineParams, TweenPlugin, ...); do not install @types packages."
+  ]
+}

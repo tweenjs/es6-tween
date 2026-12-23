@@ -1,12 +1,22 @@
-# es6-tween-parser-exechtml
+# es6tween-parser-html
 
 # Usage
 
-```javascript
-import { Tween } from 'es6-tween';
-import 'es6-tween-parser-exechtml';
+```ts
+import { parseJSON, type AnimationSheet } from 'es6tween-parser-html';
 
-XHR.load('myAnim.json').then(TWEEN.parseJSON);
+// Importing the module runs the animations declared with `anim-*` attributes.
+// Animations can also be described in JSON, by CSS selector:
+const sheet: AnimationSheet = {
+  '#box': {
+    from: { x: 0 },
+    to: { x: 200 },
+    opts: { duration: 1000, easing: 'Quadratic.InOut' },
+    on: 'click'
+  }
+};
+
+parseJSON(JSON.stringify(sheet));
 ```
 
 # Attributes
