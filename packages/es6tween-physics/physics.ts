@@ -100,16 +100,36 @@ interface GravityCurve {
 }
 
 /**
- * Evaluates one cubic bezier segment.
- *
- * @param t - Position on the segment within `0..1`
- * @returns The point at that position
+ * A {@link GravityCurve} with the terms of its parabola that do not depend
+ * on the progress computed once.
  */
-type BezierSegment = (t: number) => CurvePoint;
+interface GravityRebound extends GravityCurve {
+  /** `2 / (b - a)` */
+  scale: number;
+  /** `(a * 2) / (b - a)` */
+  offset: number;
+}
+
+/**
+ * One cubic bezier segment. The points are kept by reference and read on
+ * every evaluation, so later changes to them are seen.
+ */
+interface BezierSegment {
+  /** Start anchor */
+  p0: CurvePoint;
+  /** First control point */
+  p1: CurvePoint;
+  /** Second control point */
+  p2: CurvePoint;
+  /** End anchor */
+  p3: CurvePoint;
+}
 
 /**
  * Merges options over defaults. Options that are missing, `null` or
- * `undefined` keep their default.
+ * `undefined` keep their default. Walks `Object.keys` (the same own
+ * enumerable string keys, in the same order, as `Object.entries`) and reads
+ * each value directly, without allocating a `[key, value]` array per option.
  *
  * @typeParam D - Shape of the defaults
  * @typeParam O - Shape of the options
@@ -125,7 +145,11 @@ function withDefaults<D extends object, O extends object>(
     ...(defaults as Record<string, unknown>)
   };
   if (options) {
-    for (const [key, value] of Object.entries(options)) {
+    const given = options as Record<string, unknown>;
+    const keys = Object.keys(given);
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i] as string;
+      const value = given[key];
       if (value !== undefined && value !== null) {
         merged[key] = value;
       }
@@ -191,46 +215,48 @@ export const spring: EasingFactory<SpringOptions, Required<SpringOptions>> =
     const frequency = Math.max(1, o.frequency / 20);
     const friction = Math.pow(20, o.friction / 100);
     const s = o.anticipationSize / 1000;
+    const anticipationStrength = o.anticipationStrength;
 
-    // In case of anticipation
-    const A1 = (t: number): number => {
-      const M = 0.8;
+    // Everything below that does not depend on `t` is computed once, with
+    // the same operations in the same order as per frame before.
+    const oneMinusS = 1 - s;
+    const sShift = s / oneMinusS;
+    const decayBase = friction / 10;
 
-      const x0 = s / (1 - s);
-      const x1 = 0;
+    // In case of anticipation: the line `A1(t) = (a1 * t * strength) / 100 + b1`
+    const M = 0.8;
+    const x0 = sShift;
+    const x1 = 0;
+    const b1 = (x0 - M * x1) / (x0 - x1);
+    const a1 = (M - b1) / x0;
 
-      const b = (x0 - M * x1) / (x0 - x1);
-      const a = (M - b) / x0;
+    /**
+     * Amplitude while anticipating.
+     *
+     * @param t - Shifted progress
+     * @returns The amplitude
+     */
+    const A1 = (t: number): number => (a1 * t * anticipationStrength) / 100 + b1;
 
-      return (a * t * o.anticipationStrength) / 100 + b;
-    };
-
-    // Normal curve
-    const A2 = (t: number): number => Math.pow(friction / 10, -t) * (1 - t);
+    // Phase of the anticipation, the same for every frame
+    const yS = sShift - sShift;
+    const y0 = 0 / oneMinusS - sShift;
+    const bAnticipation = Math.acos(1 / A1(yS));
+    const aAnticipation =
+      (Math.acos(1 / A1(y0)) - bAnticipation) / (frequency * -s);
 
     return (t: number): number => {
-      let a: number;
-      let A: (t: number) => number;
-      let b: number;
-      const frictionT = t / (1 - s) - s / (1 - s);
+      const frictionT = t / oneMinusS - sShift;
 
       if (t < s) {
-        const yS = s / (1 - s) - s / (1 - s);
-        const y0 = 0 / (1 - s) - s / (1 - s);
-        b = Math.acos(1 / A1(yS));
-        a = (Math.acos(1 / A1(y0)) - b) / (frequency * -s);
-        A = A1;
-      } else {
-        A = A2;
-
-        b = 0;
-        a = 1;
+        const angle = frequency * (t - s) * aAnticipation + bAnticipation;
+        return 1 - A1(frictionT) * Math.cos(angle);
       }
 
-      const At = A(frictionT);
-
-      const angle = frequency * (t - s) * a + b;
-      return 1 - At * Math.cos(angle);
+      // Normal curve. The phase is `frequency * (t - s) * 1 + 0`: `* 1` is
+      // exact and `+ 0` only turns `-0` into `+0`, which `Math.cos` ignores.
+      const At = Math.pow(decayBase, -frictionT) * (1 - frictionT);
+      return 1 - At * Math.cos(frequency * (t - s));
     };
   }, springDefaults);
 
@@ -252,16 +278,14 @@ export const bounce: EasingFactory<BounceOptions, Required<BounceOptions>> =
 
     const frequency = Math.max(1, o.frequency / 20);
     const friction = Math.pow(20, o.friction / 100);
-    const A = (t: number): number => Math.pow(friction / 10, -t) * (1 - t);
+    const decayBase = friction / 10;
+    const phase = -3.14 / 2;
 
     const fn: PhysicsEasing = (t: number): number => {
-      const b = -3.14 / 2;
-      const a = 1;
+      const At = Math.pow(decayBase, -t) * (1 - t);
 
-      const At = A(t);
-
-      const angle = frequency * t * a + b;
-      return At * Math.cos(angle);
+      // `frequency * t * 1 + phase`: the `* 1` is exact
+      return At * Math.cos(frequency * t + phase);
     };
     fn.returnsToSelf = true;
     return fn;
@@ -312,16 +336,6 @@ export const gravity: EasingFactory<
     L = curve.b;
   }
 
-  const getPointInCurve = (a: number, b: number, H: number, t: number) => {
-    const length = b - a;
-    const t2 = (2 / length) * t - 1 - (a * 2) / length;
-    let c = t2 * t2 * H - H + 1;
-    if (returnsToSelf) {
-      c = 1 - c;
-    }
-    return c;
-  };
-
   // Create curves
   {
     const b = Math.sqrt(2 / (gravityForce * L * L));
@@ -342,20 +356,26 @@ export const gravity: EasingFactory<
     }
   }
 
+  // Terms of each parabola that do not depend on `t`, computed once with the
+  // same operations as per frame before: `length = b - a`,
+  // `t2 = (2 / length) * t - 1 - (a * 2) / length`.
+  const rebounds: GravityRebound[] = curves.map(
+    ({ a, b, H }): GravityRebound => {
+      const length = b - a;
+      return { a, b, H, scale: 2 / length, offset: (a * 2) / length };
+    }
+  );
+
   const fn: PhysicsEasing = (t: number): number => {
-    let curve: GravityCurve | undefined;
-    for (let i = 0; i < curves.length; i++) {
-      const candidate = curves[i] as GravityCurve;
-      if (t >= candidate.a && t <= candidate.b) {
-        curve = candidate;
-        break;
+    for (let i = 0; i < rebounds.length; i++) {
+      const curve = rebounds[i] as GravityRebound;
+      if (t >= curve.a && t <= curve.b) {
+        const t2 = curve.scale * t - 1 - curve.offset;
+        const c = t2 * t2 * curve.H - curve.H + 1;
+        return returnsToSelf ? 1 - c : c;
       }
     }
-
-    if (!curve) {
-      return returnsToSelf ? 0 : 1;
-    }
-    return getPointInCurve(curve.a, curve.b, curve.H, t);
+    return returnsToSelf ? 0 : 1;
   };
   fn.returnsToSelf = returnsToSelf;
   return fn;
@@ -409,28 +429,75 @@ const bezierCoordinate = (
   Math.pow(t, 3) * p3;
 
 /**
- * Evaluates a cubic bezier.
+ * Number of dichotomy steps for which {@link bezierCoordinateDyadic} may
+ * replace {@link bezierCoordinate}. After `i` steps the position is
+ * `m / 2^(i + 1)` with `0 <= m <= 2^(i + 1)`, so its cube needs at most
+ * `3 * (i + 1)` significant bits: up to `i = 16` (51 bits) every power below
+ * is exactly representable, and both `Math.pow` and the products return that
+ * exact value (checked exhaustively for every `m / 2^17` on Node.js and Bun).
+ */
+const DYADIC_EXACT_STEPS = 16;
+
+/**
+ * {@link bezierCoordinate} with the powers written as products. Only for the
+ * dichotomy positions of {@link DYADIC_EXACT_STEPS}, where each power is
+ * exact and so identical to `Math.pow`; `Math.pow(x, 3)` is a slow library
+ * call on V8.
  *
- * @param t - Position on the segment within `0..1`
+ * @param t - Position `m / 2^(i + 1)` after `i <= DYADIC_EXACT_STEPS` steps
  * @param p0 - Start anchor
  * @param p1 - First control point
  * @param p2 - Second control point
  * @param p3 - End anchor
- * @returns The point at that position
+ * @returns The coordinate at that position, bit-identical to
+ * {@link bezierCoordinate}
  */
-const bezierPoint = (
+const bezierCoordinateDyadic = (
   t: number,
-  p0: CurvePoint,
-  p1: CurvePoint,
-  p2: CurvePoint,
-  p3: CurvePoint
-): CurvePoint => ({
-  x: bezierCoordinate(t, p0.x, p1.x, p2.x, p3.x),
-  y: bezierCoordinate(t, p0.y, p1.y, p2.y, p3.y)
-});
+  p0: number,
+  p1: number,
+  p2: number,
+  p3: number
+): number => {
+  const u = 1 - t;
+  const u2 = u * u;
+  const t2 = t * t;
+  return u2 * u * p0 + 3 * u2 * t * p1 + 3 * u * t2 * p2 + t2 * t * p3;
+};
+
+/**
+ * Value of {@link bezierCoordinate} at `t = 0`, without the powers.
+ * `Math.pow(1, n)` is exactly `1` and `Math.pow(0, n)` exactly `0`, so the
+ * terms reduce to `p0`, `0 * p1`, `0 * p2` and `0 * p3`, added in the same
+ * order: the result has the same bits for every input (NaN and infinities
+ * included).
+ *
+ * @param p0 - Start anchor
+ * @param p1 - First control point
+ * @param p2 - Second control point
+ * @param p3 - End anchor
+ * @returns The coordinate at the start of the segment
+ */
+const bezierStart = (p0: number, p1: number, p2: number, p3: number): number =>
+  p0 + 0 * p1 + 0 * p2 + 0 * p3;
+
+/**
+ * Value of {@link bezierCoordinate} at `t = 1`, without the powers; see
+ * {@link bezierStart}.
+ *
+ * @param p0 - Start anchor
+ * @param p1 - First control point
+ * @param p2 - Second control point
+ * @param p3 - End anchor
+ * @returns The coordinate at the end of the segment
+ */
+const bezierEnd = (p0: number, p1: number, p2: number, p3: number): number =>
+  0 * p0 + 0 * p1 + 0 * p2 + p3;
 
 /**
  * Finds the value of a multi-segment bezier curve at a given progress.
+ * Only the `x` coordinate is computed while searching, and `y` once at the
+ * end, without allocating points.
  *
  * @param xTarget - Progress to look up
  * @param segments - Segments of the curve
@@ -444,9 +511,13 @@ const yForX = (
 ): number => {
   // Find the right Bezier curve first
   let B: BezierSegment | null = null;
-  for (const segment of segments) {
-    if (xTarget >= segment(0).x && xTarget <= segment(1).x) {
-      B = segment;
+  for (let k = 0; k < segments.length; k++) {
+    const { p0, p1, p2, p3 } = segments[k] as BezierSegment;
+    if (
+      xTarget >= bezierStart(p0.x, p1.x, p2.x, p3.x) &&
+      xTarget <= bezierEnd(p0.x, p1.x, p2.x, p3.x)
+    ) {
+      B = segments[k] as BezierSegment;
       break;
     }
   }
@@ -455,13 +526,20 @@ const yForX = (
     return returnsToSelf ? 0 : 1;
   }
 
+  const { p0, p1, p2, p3 } = B;
+  const x0 = p0.x;
+  const x1 = p1.x;
+  const x2 = p2.x;
+  const x3 = p3.x;
+
   // Find the percent with dichotomy
   const xTolerance = 0.0001;
   let lower = 0;
   let upper = 1;
   let percent = (upper + lower) / 2;
 
-  let x = B(percent).x;
+  // `percent` is `m / 2^(i + 1)` throughout
+  let x = bezierCoordinateDyadic(percent, x0, x1, x2, x3);
   let i = 0;
 
   while (Math.abs(xTarget - x) > xTolerance && i < 100) {
@@ -472,12 +550,17 @@ const yForX = (
     }
 
     percent = (upper + lower) / 2;
-    x = B(percent).x;
     i += 1;
+    x =
+      i <= DYADIC_EXACT_STEPS
+        ? bezierCoordinateDyadic(percent, x0, x1, x2, x3)
+        : bezierCoordinate(percent, x0, x1, x2, x3);
   }
 
   // Returns y at this specific percent
-  return B(percent).y;
+  return i <= DYADIC_EXACT_STEPS
+    ? bezierCoordinateDyadic(percent, p0.y, p1.y, p2.y, p3.y)
+    : bezierCoordinate(percent, p0.y, p1.y, p2.y, p3.y);
 };
 
 /**
@@ -510,7 +593,7 @@ export function bezier(options: BezierOptions): PhysicsEasing {
     const pointB = points[k + 1] as BezierPoint;
     const controlA = pointA.cp[pointA.cp.length - 1] as CurvePoint;
     const controlB = pointB.cp[0] as CurvePoint;
-    segments.push((t) => bezierPoint(t, pointA, controlA, controlB, pointB));
+    segments.push({ p0: pointA, p1: controlA, p2: controlB, p3: pointB });
   }
 
   const last = points[points.length - 1] as BezierPoint;
