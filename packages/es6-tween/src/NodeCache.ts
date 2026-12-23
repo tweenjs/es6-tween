@@ -18,6 +18,30 @@ export interface NodeCacheEntry {
 /** Last tween per node, keyed by the node's `queueID`. */
 export const Store: Record<string, NodeCacheEntry> = {};
 
+/** Timestamp the last generated id was made from; `NaN` before the first. */
+let lastIdTime = Number.NaN;
+/** Id generated for {@link lastIdTime}. */
+let lastId = '';
+
+/**
+ * Returns the queue id for a node created at `time`: `'q_' + time`.
+ *
+ * Nodes that claim an id within the same millisecond get the very same
+ * string instance. Engines cache the hash of a string on the string itself,
+ * so reusing the instance turns the `Store` lookup into a cached-hash probe
+ * instead of flattening and hashing a freshly concatenated string every call.
+ *
+ * @param time - Value of `Date.now()` when the node was claimed
+ * @returns The id, equal to `'q_' + time`
+ */
+function queueId(time: number): string {
+  if (time !== lastIdTime) {
+    lastIdTime = time;
+    lastId = 'q_' + time;
+  }
+  return lastId;
+}
+
 /**
  * Merges the object of a new tween into the object of the tween that already
  * animates the same node, so both keep writing to a single object.
@@ -37,7 +61,7 @@ export default function NodeCache<O extends TweenContainer | null | undefined>(
   if (!node || !node.nodeType) {
     return object;
   }
-  const ID = node.queueID || 'q_' + Date.now();
+  const ID = node.queueID || queueId(Date.now());
   if (!node.queueID) {
     node.queueID = ID;
   }
