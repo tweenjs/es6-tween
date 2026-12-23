@@ -199,9 +199,36 @@ const isNaNForST = (v: string): boolean =>
   v === ' ';
 
 /**
- * Matches a hex colour: `#abc` or `#aabbcc`.
+ * Tells whether a code unit is an ASCII hex digit, in either case.
+ *
+ * @param c - Code unit
+ * @returns `true` for `0`-`9`, `a`-`f` and `A`-`F`
  */
-const hexColor = /^#([0-9a-f]{6}|[0-9a-f]{3})$/gi;
+const isHexDigitCode = (c: number): boolean =>
+  (c >= 48 && c <= 57) || ((c | 32) >= 97 && (c | 32) <= 102);
+
+/**
+ * Tells whether a whole string is a hex colour, exactly as the legacy
+ * pattern `/^#([0-9a-f]{6}|[0-9a-f]{3})$/i` decides, without running a
+ * regular expression: the length check and the first character reject almost
+ * every input in two comparisons.
+ *
+ * @param str - String to test
+ * @returns `true` for `#abc` or `#aabbcc` (any case)
+ */
+const isHexColor = (str: string): boolean => {
+  const len = str.length;
+  if ((len !== 4 && len !== 7) || str.charCodeAt(0) !== 35) {
+    return false;
+  }
+  for (let i = 1; i < len; i++) {
+    if (!isHexDigitCode(str.charCodeAt(i))) {
+      return false;
+    }
+  }
+  return true;
+};
+
 /**
  * Replacer converting a hex colour into `rgb(r, g, b)` notation.
  *
@@ -222,6 +249,254 @@ const hex2rgb = (_all: string, hex: string): string => {
   const b = color & 255;
   return 'rgb(' + r + ', ' + g + ', ' + b + ')';
 };
+
+/** Character class of a code unit: whitespace (`\s`). */
+const CLASS_SPACE = 1;
+/** Character class of a code unit: literal text. */
+const CLASS_WORD = 2;
+
+/**
+ * Builds the ASCII character-class table of {@link NUM_REGEX}: whitespace
+ * and the literal-text class `[A-Za-z?().,{}:"[\]#%]`.
+ *
+ * @returns Class per code unit `0..127` (`0` for every other character)
+ */
+const buildAsciiClasses = (): Uint8Array => {
+  const table = new Uint8Array(128);
+  for (const c of [9, 10, 11, 12, 13, 32]) {
+    table[c] = CLASS_SPACE;
+  }
+  const word =
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz?().,{}:"[]#%';
+  for (let i = 0; i < word.length; i++) {
+    table[word.charCodeAt(i)] = CLASS_WORD;
+  }
+  return table;
+};
+
+/**
+ * Class of every ASCII code unit, so the hot predicates below cost one
+ * bounds check and one byte load instead of a chain of comparisons.
+ */
+const ASCII_CLASS: Uint8Array = buildAsciiClasses();
+
+/**
+ * Tells whether a UTF-16 code unit is matched by `\s` in {@link NUM_REGEX}
+ * (ECMAScript WhiteSpace and LineTerminator).
+ *
+ * @param c - Code unit
+ * @returns `true` for whitespace
+ */
+const isSpaceCode = (c: number): boolean =>
+  c < 128
+    ? ASCII_CLASS[c] === CLASS_SPACE
+    : c === 0xa0 ||
+      c === 0x1680 ||
+      (c >= 0x2000 && c <= 0x200a) ||
+      c === 0x2028 ||
+      c === 0x2029 ||
+      c === 0x202f ||
+      c === 0x205f ||
+      c === 0x3000 ||
+      c === 0xfeff;
+
+/**
+ * Tells whether a code unit belongs to the literal-text class
+ * `[A-Za-z?().,{}:"[\]#%]` of {@link NUM_REGEX}.
+ *
+ * @param c - Code unit
+ * @returns `true` for literal-text characters
+ */
+const isWordCode = (c: number): boolean =>
+  c < 128 && ASCII_CLASS[c] === CLASS_WORD;
+
+/**
+ * Tells whether a code unit is an ASCII digit (`\d` without the `u` flag).
+ *
+ * @param c - Code unit, `NaN` past the end of the string
+ * @returns `true` for `0`-`9`
+ */
+const isDigitCode = (c: number): boolean => c >= 48 && c <= 57;
+
+/**
+ * Tells whether a code unit is `+` or `-`.
+ *
+ * @param c - Code unit, `NaN` past the end of the string
+ * @returns `true` for a sign
+ */
+const isSignCode = (c: number): boolean => c === 43 || c === 45;
+
+/**
+ * Longest mantissa text (digits plus an optional `.`) whose integer value is
+ * always below `2 ** 53` (at most 15 digits, `< 1e15`), so it is accumulated
+ * without rounding.
+ */
+const MAX_EXACT_DIGITS = 15;
+
+/**
+ * Exactly representable powers of ten, `1e0` to `1e22`.
+ */
+const POW10: readonly number[] = [
+  1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13,
+  1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+];
+
+/**
+ * Builds the double nearest to `mant / 10 ** fracDigits`, bit-identical to
+ * converting the decimal text with `+text`: both operands are exact doubles
+ * and IEEE-754 division rounds correctly once, so the result is the
+ * correctly rounded decimal value (Clinger's fast path).
+ *
+ * @param mant - Integer mantissa, below `2 ** 53`
+ * @param fracDigits - Digits after the decimal point, at most 15
+ * @param negative - Whether the number had a `-` sign (`-0` stays `-0`)
+ * @returns The number
+ */
+const exactDecimal = (
+  mant: number,
+  fracDigits: number,
+  negative: boolean
+): number => {
+  const value = fracDigits === 0 ? mant : mant / (POW10[fracDigits] as number);
+  return negative ? -value : value;
+};
+
+/**
+ * Splits a string exactly like `str.match(NUM_REGEX)` followed by the
+ * text/number classification of {@link isNaNForST}, in one left-to-right
+ * pass without regular expressions or intermediate token arrays.
+ *
+ * Mirrors the alternation order of {@link NUM_REGEX} at every position:
+ * whitespace run, literal-text run, then a number with optional relative
+ * prefix (`[-+]=+`), sign run and signed exponent. Characters that start
+ * none of them are skipped, as `match` does.
+ *
+ * @param str - String to split (hex colours already converted)
+ * @returns The tokens; the caller sets the `isString` marker
+ */
+const tokenize = (str: string): DecomposedString => {
+  const parts: StringPart[] = [];
+  const len = str.length;
+  let p = 0;
+  while (p < len) {
+    const c = str.charCodeAt(p);
+    let q = p + 1;
+    if (isSpaceCode(c)) {
+      while (q < len && isSpaceCode(str.charCodeAt(q))) {
+        q++;
+      }
+      // A lone space stays text; other whitespace runs are numeric (`+'\t'`
+      // is `0`), exactly as the legacy classification decides.
+      parts.push(c === 32 && q === p + 1 ? ' ' : classify(str.slice(p, q)));
+      p = q;
+      continue;
+    }
+    if (isWordCode(c)) {
+      while (q < len && isWordCode(str.charCodeAt(q))) {
+        q++;
+      }
+      const word = str.slice(p, q);
+      // The only literal-text run that converts to a number is `Infinity`.
+      parts.push(word === 'Infinity' ? Infinity : word);
+      p = q;
+      continue;
+    }
+    // Number: ([-+]=+)?([-+]+)?(?:\d+\.?\d*|\.?\d+)(?:[eE][-+]=?\d+)?
+    q = p;
+    let numeric = true;
+    if (isSignCode(c) && str.charCodeAt(p + 1) === 61) {
+      q = p + 2;
+      while (str.charCodeAt(q) === 61) {
+        q++;
+      }
+      numeric = false;
+    }
+    const signStart = q;
+    while (isSignCode(str.charCodeAt(q))) {
+      q++;
+    }
+    if (q - signStart > 1) {
+      numeric = false;
+    }
+    // Digits are accumulated into an integer mantissa on the way, so short
+    // numbers need neither a substring nor a string-to-number conversion.
+    const mantStart = q;
+    let mant = 0;
+    let fracStart = -1;
+    let d = str.charCodeAt(q);
+    if (isDigitCode(d)) {
+      do {
+        mant = mant * 10 + (d - 48);
+        d = str.charCodeAt(++q);
+      } while (isDigitCode(d));
+      if (d === 46) {
+        fracStart = q + 1;
+        d = str.charCodeAt(++q);
+        while (isDigitCode(d)) {
+          mant = mant * 10 + (d - 48);
+          d = str.charCodeAt(++q);
+        }
+      }
+    } else if (d === 46 && isDigitCode(str.charCodeAt(q + 1))) {
+      fracStart = ++q;
+      d = str.charCodeAt(q);
+      do {
+        mant = mant * 10 + (d - 48);
+        d = str.charCodeAt(++q);
+      } while (isDigitCode(d));
+    } else {
+      // No number starts here: `match` moves on by one character.
+      p++;
+      continue;
+    }
+    const mantEnd = q;
+    let exact = true;
+    if (d === 69 || d === 101) {
+      const s = str.charCodeAt(q + 1);
+      if (isSignCode(s)) {
+        let e = q + 2;
+        const eq = str.charCodeAt(e) === 61;
+        if (eq) {
+          e++;
+        }
+        if (isDigitCode(str.charCodeAt(e))) {
+          do {
+            e++;
+          } while (isDigitCode(str.charCodeAt(e)));
+          q = e;
+          exact = false;
+          if (eq) {
+            numeric = false;
+          }
+        }
+      }
+    }
+    if (!numeric) {
+      parts.push(str.slice(p, q));
+    } else if (exact && mantEnd - mantStart <= MAX_EXACT_DIGITS) {
+      parts.push(
+        exactDecimal(
+          mant,
+          fracStart < 0 ? 0 : mantEnd - fracStart,
+          str.charCodeAt(signStart) === 45
+        )
+      );
+    } else {
+      parts.push(+str.slice(p, q));
+    }
+    p = q;
+  }
+  return parts as DecomposedString;
+};
+
+/**
+ * Converts a token like the legacy tokenizer did: text stays a string,
+ * anything that reads as a number becomes one.
+ *
+ * @param v - Token
+ * @returns The token or its numeric value
+ */
+const classify = (v: string): StringPart => (isNaNForST(v) ? v : +v);
 
 /**
  * Splits a string into literal and numeric tokens so the numbers can be
@@ -252,11 +527,9 @@ export function decomposeString(fromValue: TweenValue): TweenValue {
   if (fromValue.charAt(1) === '=') {
     return fromValue;
   }
-  const tokens: string[] =
-    fromValue.replace(hexColor, hex2rgb).match(NUM_REGEX) || [];
-  const value = tokens.map(
-    (v): StringPart => (isNaNForST(v) ? v : +v)
-  ) as DecomposedString;
+  const value = tokenize(
+    isHexColor(fromValue) ? hex2rgb(fromValue, fromValue.slice(1)) : fromValue
+  );
   value.isString = true;
   return value;
 }
