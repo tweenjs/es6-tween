@@ -371,6 +371,30 @@ const simulatePath = function (shape: Element, v: DrawValue): DrawRange {
 };
 
 /**
+ * Formats `k / 100` exactly as `String(k / 100)` does, for an int32 `k`.
+ *
+ * `k / 100` has at most 10 significant digits and 2 decimals, so its
+ * shortest round-trip form (what `String` prints) is the plain decimal
+ * written from the integer parts. Printing those integers hits the engines'
+ * fast small-integer path instead of the general double-to-string algorithm.
+ *
+ * @param k - Value in hundredths, an int32 (the result of `| 0`)
+ * @returns The same text as `String(k / 100)`
+ */
+const hundredths = function (k: number): string {
+  const a = k < 0 ? -k : k;
+  const whole = (a / md) | 0;
+  const frac = a - whole * md;
+  const text =
+    frac === 0
+      ? '' + whole
+      : frac % 10 === 0
+        ? whole + '.' + frac / 10
+        : whole + (frac < 10 ? '.0' : '.') + frac;
+  return k < 0 ? '-' + text : text;
+};
+
+/**
  * Animates the stroke of an SVG shape as if it were being drawn.
  *
  * @example
@@ -414,13 +438,13 @@ export const draw: TweenPlugin<DrawState, DrawValue> = {
   ): void {
     const vs = this.drawStart;
     const ve = this.drawEnd;
-    this.node.style.strokeDashoffset = String(
-      (((vs.start + ve.start * value) * md) | 0) / md
+    this.node.style.strokeDashoffset = hundredths(
+      ((vs.start + ve.start * value) * md) | 0
     );
     this.node.style.strokeDasharray =
-      (((vs.end + ve.end * value) * md) | 0) / md +
+      hundredths(((vs.end + ve.end * value) * md) | 0) +
       comma +
-      (((vs.length + ve.length * value) * md) | 0) / md;
+      hundredths(((vs.length + ve.length * value) * md) | 0);
   }
 };
 
