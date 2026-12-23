@@ -1,4 +1,4 @@
-import { isRGBColor, RGBA, STRING_PROP } from './constants.ts';
+import { RGB, RGBA, STRING_PROP } from './constants.ts';
 import type {
   TweenContainer,
   TweenList,
@@ -97,6 +97,34 @@ export interface InterpolationCollection {
 }
 
 /**
+ * Tells whether token `i` of a decomposed string is a colour channel, which
+ * must stay an integer: `isRGBColor(list, i, RGBA)`, or also
+ * `isRGBColor(list, i)` when `rgb` is set. The opening token is looked up at
+ * `i - 1`, `i - 3` and `i - 5` only where that index exists, instead of
+ * reading negative indices (out-of-bounds keyed loads that miss the array's
+ * elements and walk the prototype chain).
+ *
+ * @param list - Tokens of a decomposed string
+ * @param i - Index of the token
+ * @param rgb - Whether `rgb(` channels count as well as `rgba(` channels
+ * @returns `true` when the token is a red, green or blue channel
+ */
+function isColourChannel(list: TweenList, i: number, rgb: boolean): boolean {
+  if (typeof list[i] !== 'number') {
+    return false;
+  }
+  const a = i >= 1 ? list[i - 1] : undefined;
+  const c = i >= 3 ? list[i - 3] : undefined;
+  const e = i >= 5 ? list[i - 5] : undefined;
+  return (
+    (rgb && (a === RGB || c === RGB || e === RGB)) ||
+    a === RGBA ||
+    c === RGBA ||
+    e === RGBA
+  );
+}
+
+/**
  * Plain objects and arrays are both keyed property bags in JavaScript; the
  * interpolations walk them uniformly through this view.
  *
@@ -136,46 +164,68 @@ const Interpolation: InterpolationCollection = {
   },
 
   Bezier(v: TweenList, k: number, value?: TweenValue): TweenValue {
-    let b = Interpolation.Utils.Reset(value);
+    const utils = Interpolation.Utils;
+    if (
+      utils.Bernstein !== BERNSTEIN ||
+      utils.Factorial !== FACTORIAL ||
+      Math.pow !== POW
+    ) {
+      return bezierPatched(v, k, value);
+    }
+    let b = utils.Reset(value);
     const n = v.length - 1;
-    const pw = Math.pow;
-    const fn = Interpolation.Utils.Bernstein;
+    if (typeof b === 'string') {
+      if (n < 0) {
+        return b;
+      }
+      return bezierString(v, n, k);
+    }
+    const isNumber = typeof b === 'number';
+    const isArray = !isNumber && Array.isArray(b);
+    if (!isNumber && !isArray && (typeof b !== 'object' || b === null)) {
+      return b;
+    }
+    const row = bernsteinRow(n);
+    const q = 1 - k;
+
+    if (isNumber) {
+      // A plain `number` accumulator stays an unboxed double in the
+      // optimizing compilers; `b` is a `TweenValue` and would be re-tagged
+      // (boxed) on every addition.
+      let sum = b as number;
+      for (let i = 0; i <= n; i++) {
+        // Same operands, same order as `pw(1 - k, n - i) * pw(k, i) * x * fn(n, i)`
+        sum += POW(q, n - i) * POW(k, i) * toNumber(v[i]) * (row[i] as number);
+      }
+      return sum;
+    }
 
     for (let i = 0; i <= n; i++) {
-      if (typeof b === 'number') {
-        b += pw(1 - k, n - i) * pw(k, i) * Number(v[i]) * fn(n, i);
-      } else if (Array.isArray(b)) {
+      // Same operands, same order as `pw(1 - k, n - i) * pw(k, i) * x * fn(n, i)`
+      const w = POW(q, n - i) * POW(k, i);
+      const c = row[i] as number;
+      if (isArray) {
+        const list = b as TweenList;
         const point = bag(v[i]);
-        for (let p = 0, len = b.length; p < len; p++) {
-          const current = b[p];
+        for (let p = 0, len = list.length; p < len; p++) {
+          const current = list[p];
           if (typeof current === 'number') {
-            b[p] =
-              current +
-              pw(1 - k, n - i) * pw(k, i) * Number(point[p]) * fn(n, i);
+            list[p] = current + w * toNumber(point[p]) * c;
           } else {
-            b[p] = point[p];
+            list[p] = point[p];
           }
         }
-      } else if (typeof b === 'object' && b !== null) {
+      } else {
+        const record = b as TweenRecord;
         const point = bag(v[i]);
-        for (const p in b) {
-          const current = b[p];
+        for (const p in record) {
+          const current = record[p];
           if (typeof current === 'number') {
-            b[p] =
-              current +
-              pw(1 - k, n - i) * pw(k, i) * Number(point[p]) * fn(n, i);
+            record[p] = current + w * toNumber(point[p]) * c;
           } else {
-            b[p] = point[p];
+            record[p] = point[p];
           }
         }
-      } else if (typeof b === 'string') {
-        let STRING_BUFFER = '';
-        const idx = Math.round(n * k);
-        const vCurr = v[idx] as string | TweenList;
-        for (let ks = 1, len = vCurr.length; ks < len; ks++) {
-          STRING_BUFFER += vCurr[ks];
-        }
-        return STRING_BUFFER;
       }
     }
 
@@ -267,24 +317,38 @@ const Interpolation: InterpolationCollection = {
                     : typeof a === 'number'
                       ? a + (Number(b) - a) * t
                       : b;
-              if (
-                (t > 0 && t < 1 && isRGBColor(p0List, i)) ||
-                isRGBColor(p0List, i, RGBA)
-              ) {
+              if (isColourChannel(p0List, i, t > 0 && t < 1)) {
                 currentValue = Number(currentValue) | 0;
               }
               STRING_BUFFER += currentValue;
             }
             return STRING_BUFFER;
           } else if (Array.isArray(v) && v.length) {
+            const linear = Interpolation.Utils.Linear;
+            const direct = linear === LINEAR;
             for (let p = 0, len = v.length; p < len; p++) {
-              v[p] = Interpolation.Utils.Linear(from[p], to[p], t, v[p]);
+              const a = from[p];
+              const b = to[p];
+              const current = v[p];
+              v[p] =
+                direct && typeof a === 'number'
+                  ? linearNumber(a, b, t)
+                  : linear(a, b, t, current);
             }
           }
         } else {
           const out = bag(v);
+          const linear = Interpolation.Utils.Linear;
+          const direct = linear === LINEAR;
           for (const p in out) {
-            out[p] = Interpolation.Utils.Linear(from[p], to[p], t, out[p]);
+            const a = from[p];
+            const b = to[p];
+            const current = out[p];
+            if (direct && typeof a === 'number' && typeof b === 'number') {
+              out[p] = a === b ? b : a + (b - a) * t;
+            } else {
+              out[p] = linear(a, b, t, current);
+            }
           }
         }
         return v;
@@ -346,19 +410,7 @@ const Interpolation: InterpolationCollection = {
       if (typeof p0 === 'string') {
         return p1;
       } else if (typeof p0 === 'number') {
-        const n1 = Number(p1);
-        const n2 = Number(p2);
-        const v0 = (n2 - p0) * 0.5;
-        const v1 = (Number(p3) - n1) * 0.5;
-        const t2 = t * t;
-        const t3 = t * t2;
-
-        return (
-          (2 * n1 - 2 * n2 + v0 + v1) * t3 +
-          (-3 * n1 + 3 * n2 - 2 * v0 - v1) * t2 +
-          v0 * t +
-          n1
-        );
+        return catmullRomNumber(p0, p1, p2, p3, t);
       } else if (typeof p0 === 'object' && p0 !== null) {
         const b0 = bag(p0);
         const b1 = bag(p1);
@@ -368,18 +420,17 @@ const Interpolation: InterpolationCollection = {
           const p0List = p0 as TweenList;
           if (p0List[0] === STRING_PROP) {
             let STRING_BUFFER = '';
+            const catmullRom = Interpolation.Utils.CatmullRom;
+            const direct = catmullRom === CATMULL_ROM;
             for (let i = 1, len = p0List.length; i < len; i++) {
+              const a = p0List[i];
               let currentValue: TweenValue =
-                typeof p0List[i] === 'number'
-                  ? Interpolation.Utils.CatmullRom(
-                      p0List[i],
-                      b1[i],
-                      b2[i],
-                      b3[i],
-                      t
-                    )
+                typeof a === 'number'
+                  ? direct
+                    ? catmullRomNumber(a, b1[i], b2[i], b3[i], t)
+                    : catmullRom(a, b1[i], b2[i], b3[i], t)
                   : b3[i];
-              if (isRGBColor(p0List, i) || isRGBColor(p0List, i, RGBA)) {
+              if (isColourChannel(p0List, i, true)) {
                 currentValue = Number(currentValue) | 0;
               }
               STRING_BUFFER += currentValue;
@@ -388,27 +439,33 @@ const Interpolation: InterpolationCollection = {
           }
           const out = v as TweenContainer;
           const outBag = bag(out);
+          const catmullRom = Interpolation.Utils.CatmullRom;
+          const direct = catmullRom === CATMULL_ROM;
           for (let p = 0, len = Number(outBag.length); p < len; p++) {
-            outBag[p] = Interpolation.Utils.CatmullRom(
-              b0[p],
-              b1[p],
-              b2[p],
-              b3[p],
-              t,
-              outBag[p]
-            );
+            const a = b0[p];
+            const c1 = b1[p];
+            const c2 = b2[p];
+            const c3 = b3[p];
+            const current = outBag[p];
+            outBag[p] =
+              direct && typeof a === 'number'
+                ? catmullRomNumber(a, c1, c2, c3, t)
+                : catmullRom(a, c1, c2, c3, t, current);
           }
         } else {
           const outBag = bag(v);
+          const catmullRom = Interpolation.Utils.CatmullRom;
+          const direct = catmullRom === CATMULL_ROM;
           for (const p in outBag) {
-            outBag[p] = Interpolation.Utils.CatmullRom(
-              b0[p],
-              b1[p],
-              b2[p],
-              b3[p],
-              t,
-              outBag[p]
-            );
+            const a = b0[p];
+            const c1 = b1[p];
+            const c2 = b2[p];
+            const c3 = b3[p];
+            const current = outBag[p];
+            outBag[p] =
+              direct && typeof a === 'number'
+                ? catmullRomNumber(a, c1, c2, c3, t)
+                : catmullRom(a, c1, c2, c3, t, current);
           }
         }
         return v;
@@ -417,5 +474,184 @@ const Interpolation: InterpolationCollection = {
     }
   }
 };
+
+/**
+ * Original `Bezier` loop, used when `Utils.Bernstein`, `Utils.Factorial` or
+ * `Math.pow` has been replaced: calls every replacement as often and in the
+ * same order as before.
+ *
+ * @param v - Control points
+ * @param k - Eased progress
+ * @param value - Current value, reused as output buffer
+ * @returns The interpolated value
+ */
+function bezierPatched(
+  v: TweenList,
+  k: number,
+  value?: TweenValue
+): TweenValue {
+  let b = Interpolation.Utils.Reset(value);
+  const n = v.length - 1;
+  const pw = Math.pow;
+  const fn = Interpolation.Utils.Bernstein;
+
+  for (let i = 0; i <= n; i++) {
+    if (typeof b === 'number') {
+      b += pw(1 - k, n - i) * pw(k, i) * Number(v[i]) * fn(n, i);
+    } else if (Array.isArray(b)) {
+      const point = bag(v[i]);
+      for (let p = 0, len = b.length; p < len; p++) {
+        const current = b[p];
+        if (typeof current === 'number') {
+          b[p] =
+            current +
+            pw(1 - k, n - i) * pw(k, i) * Number(point[p]) * fn(n, i);
+        } else {
+          b[p] = point[p];
+        }
+      }
+    } else if (typeof b === 'object' && b !== null) {
+      const point = bag(v[i]);
+      for (const p in b) {
+        const current = b[p];
+        if (typeof current === 'number') {
+          b[p] =
+            current +
+            pw(1 - k, n - i) * pw(k, i) * Number(point[p]) * fn(n, i);
+        } else {
+          b[p] = point[p];
+        }
+      }
+    } else if (typeof b === 'string') {
+      let STRING_BUFFER = '';
+      const idx = Math.round(n * k);
+      const vCurr = v[idx] as string | TweenList;
+      for (let ks = 1, len = vCurr.length; ks < len; ks++) {
+        STRING_BUFFER += vCurr[ks];
+      }
+      return STRING_BUFFER;
+    }
+  }
+
+  return b;
+}
+
+/**
+ * String branch of `Bezier`: joins the tokens of the nearest control point,
+ * skipping the first one (legacy `STRING_PROP` slot).
+ *
+ * @param v - Control points
+ * @param n - Degree of the curve, `v.length - 1`
+ * @param k - Eased progress
+ * @returns The joined tokens
+ */
+function bezierString(v: TweenList, n: number, k: number): string {
+  let STRING_BUFFER = '';
+  const idx = Math.round(n * k);
+  const vCurr = v[idx] as string | TweenList;
+  for (let ks = 1, len = vCurr.length; ks < len; ks++) {
+    STRING_BUFFER += vCurr[ks];
+  }
+  return STRING_BUFFER;
+}
+
+/** Bernstein coefficients per curve degree: `ROWS[n][i] === Bernstein(n, i)`. */
+const ROWS: number[][] = [];
+
+/**
+ * Coefficients `Bernstein(n, 0..n)`, computed once per degree with the
+ * built-in `Bernstein`, so every value is bit-identical to a direct call.
+ *
+ * @param n - Degree of the curve
+ * @returns The cached row
+ */
+function bernsteinRow(n: number): number[] {
+  let row = ROWS[n];
+  if (row === undefined) {
+    row = [];
+    for (let i = 0; i <= n; i++) {
+      row.push(BERNSTEIN(n, i));
+    }
+    if (n >= 0) {
+      ROWS[n] = row;
+    }
+  }
+  return row;
+}
+
+/**
+ * Same result as `Number(value)`, which is the identity for a number: the
+ * call is made only for other values. JavaScriptCore does not reduce
+ * `Number(x)` to a no-op when `x` is already a number, a `typeof` check does.
+ *
+ * @param value - Value to coerce
+ * @returns The value as a number
+ */
+function toNumber(value: TweenValue): number {
+  return typeof value === 'number' ? value : Number(value);
+}
+
+/**
+ * Number branch of `Utils.Linear`: the result of `Utils.Linear(a, b, t)` for
+ * a number `a`, without the type dispatch of the generic function.
+ *
+ * @param a - Start value
+ * @param b - End value, coerced with `Number` when it is not a number
+ * @param t - Progress between the two values
+ * @returns The interpolated number, or `b` itself when `a === b`
+ */
+function linearNumber(a: number, b: TweenValue, t: number): TweenValue {
+  if (a === b) {
+    return b;
+  }
+  return typeof b === 'number' ? a + (b - a) * t : a + (Number(b) - a) * t;
+}
+
+/**
+ * Number branch of `Utils.CatmullRom`: one Catmull-Rom spline segment.
+ * `Number(x)` is the identity for a number, so it is only called for other
+ * values (JavaScriptCore does not reduce the call when the argument is
+ * already a number).
+ *
+ * @param p0 - Point before the segment
+ * @param p1 - Start of the segment, coerced with `Number`
+ * @param p2 - End of the segment, coerced with `Number`
+ * @param p3 - Point after the segment, coerced with `Number`
+ * @param t - Progress within the segment
+ * @returns The interpolated number
+ */
+function catmullRomNumber(
+  p0: number,
+  p1: TweenValue,
+  p2: TweenValue,
+  p3: TweenValue,
+  t: number
+): number {
+  const n1 = typeof p1 === 'number' ? p1 : Number(p1);
+  const n2 = typeof p2 === 'number' ? p2 : Number(p2);
+  const v0 = (n2 - p0) * 0.5;
+  const v1 = ((typeof p3 === 'number' ? p3 : Number(p3)) - n1) * 0.5;
+  const t2 = t * t;
+  const t3 = t * t2;
+
+  return (
+    (2 * n1 - 2 * n2 + v0 + v1) * t3 +
+    (-3 * n1 + 3 * n2 - 2 * v0 - v1) * t2 +
+    v0 * t +
+    n1
+  );
+}
+
+/**
+ * Built-in `Utils.Linear` and `Utils.CatmullRom`: nested values recurse into
+ * the number branch directly only while these have not been replaced.
+ */
+const LINEAR = Interpolation.Utils.Linear;
+const CATMULL_ROM = Interpolation.Utils.CatmullRom;
+
+/** Built-in `Utils.Bernstein`, `Utils.Factorial` and `Math.pow`. */
+const BERNSTEIN = Interpolation.Utils.Bernstein;
+const FACTORIAL = Interpolation.Utils.Factorial;
+const POW = Math.pow;
 
 export default Interpolation;
