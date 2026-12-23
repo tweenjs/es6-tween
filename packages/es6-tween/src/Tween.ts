@@ -184,7 +184,7 @@ const bag = (container: TweenContainer): TweenRecord =>
  * @param value - Relative value such as `"+=10"` or `"-=2.5"`
  * @returns The signed amount, e.g. `10` or `-2.5`
  */
-const relative = (value: string): number =>
+const parseRelative = (value: string): number =>
   parseFloat(value[0] + value.substr(2));
 
 /**
@@ -200,6 +200,44 @@ const relative = (value: string): number =>
 const optionArg = (list: unknown[], index: number): unknown => {
   const value = index < list.length ? list[index] : undefined;
   return value === undefined ? null : value;
+};
+
+/** The functions `parseRelative` calls, as they were at load. */
+const nativeParseFloat = parseFloat;
+const nativeSubstr = String.prototype.substr;
+
+/** Most relative strings seen, and their parsed amounts (NaN included). */
+const relativeAmounts: Map<string, number> = new Map();
+
+/** The cache is emptied when it reaches this many entries. */
+const RELATIVE_CACHE_LIMIT = 256;
+
+/**
+ * Parses a relative number, like {@link parseRelative}, but remembers the
+ * result: `update` asks for the same string on every frame, and parsing it
+ * again means building a new string and running `parseFloat` each time. When
+ * `parseFloat` or `String.prototype.substr` has been replaced, the string is
+ * parsed every time, so the replacement is called as often as before.
+ *
+ * @param value - Relative value such as `"+=10"` or `"-=2.5"`
+ * @returns The signed amount, e.g. `10` or `-2.5`
+ */
+const relative = (value: string): number => {
+  if (
+    parseFloat !== nativeParseFloat ||
+    String.prototype.substr !== nativeSubstr
+  ) {
+    return parseRelative(value);
+  }
+  let amount = relativeAmounts.get(value);
+  if (amount === undefined) {
+    amount = parseRelative(value);
+    if (relativeAmounts.size >= RELATIVE_CACHE_LIMIT) {
+      relativeAmounts.clear();
+    }
+    relativeAmounts.set(value, amount);
+  }
+  return amount;
 };
 
 /** A node that is certainly a node: it carries a `nodeType`. */
@@ -1232,38 +1270,23 @@ class Tween<
    * ```
    */
   update(time?: number, preserve?: boolean, forceTime?: boolean): boolean {
-    const {
-      _onStartCallbackFired,
-      _easingFunction,
-      _interpolationFunction,
-      _easingReverse,
-      _delayTime,
-      _reverseDelayTime,
-      _yoyo,
-      _reversed,
-      _startTime,
-      _prevTime,
-      _duration,
-      _valuesStart,
-      _valuesEnd,
-      object,
-      _isFinite,
-      _isPlaying,
-      __render,
-      _chainedTweensCount
-    } = this;
-    let { _repeat } = this;
+    // Only the fields that decide whether this frame renders at all are read
+    // up front: tweens waiting for their (stagger) delay, or paused ones, leave
+    // after a handful of loads. The others are read right after that check,
+    // still before any user code (render, listeners) can change them.
+    const { _duration, _startTime, _isPlaying } = this;
 
     let elapsed: number;
     let propCount = 0;
+    let repeatReset = false;
 
     time = time !== undefined ? time : now();
 
     if (!_duration) {
       elapsed = 1;
-      _repeat = 0;
+      repeatReset = true;
     } else {
-      const delta = time - (_prevTime ?? 0);
+      const delta = time - (this._prevTime ?? 0);
       this._prevTime = time;
       if (delta > TOO_LONG_FRAME_MS && isRunning() && isLagSmoothing()) {
         time -= delta - FRAME_MS;
@@ -1275,8 +1298,26 @@ class Tween<
 
       elapsed = (time - _startTime) / _duration;
       elapsed = elapsed > 1 ? 1 : elapsed;
-      elapsed = _reversed ? 1 - elapsed : elapsed;
+      elapsed = this._reversed ? 1 - elapsed : elapsed;
     }
+
+    const {
+      _onStartCallbackFired,
+      _easingFunction,
+      _interpolationFunction,
+      _easingReverse,
+      _delayTime,
+      _reverseDelayTime,
+      _yoyo,
+      _reversed,
+      _valuesStart,
+      _valuesEnd,
+      object,
+      _isFinite,
+      __render,
+      _chainedTweensCount
+    } = this;
+    const _repeat = repeatReset ? 0 : this._repeat;
 
     if (!_onStartCallbackFired) {
       if (!this._rendered) {
