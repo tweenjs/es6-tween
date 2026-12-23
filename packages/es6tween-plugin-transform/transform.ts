@@ -120,34 +120,78 @@ const transform3dMap: Record<string, true> = {
   rotateZ: true
 };
 
-/**
- * Rounds a value and appends its unit.
- *
- * @param v - Value to format
- * @param _d - Unused default
- * @param u - Unit suffix, `0` for none
- * @param dc - Rounding factor, e.g. `100` keeps two decimals
- * @returns The rounded value, with its unit if any
- */
-const vp = function (
-  v: TransformValue,
-  _d: number,
-  u: Suffix,
-  dc: number
-): string | number {
-  const rounded = ((Number(v) * dc) | 0) / dc;
-  return u ? rounded + u : rounded;
-};
-
-const defOrig: TransformOrigin = ['50%', '50%'];
-const transformProperty = 'transform';
-
 /** Rounding factor of translations. */
 const td = 10;
 /** Rounding factor of rotations. */
 const rd = 100;
 /** Rounding factor of scales and skews. */
 const sd = 1000;
+
+/**
+ * Builds the decimal tails of the multiples of `1 / dc`: entry `r` is the
+ * text that `String((q * dc + r) / dc)` puts after the integer part `q`,
+ * e.g. `'.05'` for `r = 5, dc = 100`, and `''` for `r = 0`.
+ *
+ * @param dc - Rounding factor, a power of ten
+ * @returns One tail per remainder `0..dc - 1`
+ */
+const fractionTails = function (dc: number): string[] {
+  const digits = String(dc).length - 1;
+  const tails: string[] = [];
+  for (let r = 0; r < dc; r++) {
+    let text = String(r).padStart(digits, '0');
+    while (text.charCodeAt(text.length - 1) === 48) {
+      text = text.slice(0, -1);
+    }
+    tails.push(text ? '.' + text : '');
+  }
+  return tails;
+};
+
+/** Decimal tails of translations. */
+const tdTails = fractionTails(td);
+/** Decimal tails of rotations. */
+const rdTails = fractionTails(rd);
+/** Decimal tails of scales and skews. */
+const sdTails = fractionTails(sd);
+
+/**
+ * Rounds a value and appends its unit.
+ *
+ * The rounded value is `n / dc` with `n` a 32-bit integer, so its shortest
+ * decimal text is always the integer part `q` followed by the decimal tail of
+ * the remainder `r`: both are read from integers instead of converting the
+ * double, which gives the same text faster.
+ *
+ * @param v - Value to format
+ * @param _d - Unused default
+ * @param u - Unit suffix, `0` for none
+ * @param dc - Rounding factor: `td`, `rd` or `sd`
+ * @returns The rounded value as text, with its unit if any
+ */
+const vp = function (
+  v: TransformValue,
+  _d: number,
+  u: Suffix,
+  dc: number
+): string {
+  const tails = dc === td ? tdTails : dc === rd ? rdTails : sdTails;
+  const n = (Number(v) * dc) | 0;
+  let text: string;
+  if (n < 0) {
+    // `-n` is at most 2^31; it stays exact as a double
+    const abs = -n;
+    const q = (abs / dc) | 0;
+    text = '-' + q + tails[abs - q * dc];
+  } else {
+    const q = (n / dc) | 0;
+    text = '' + q + tails[n - q * dc];
+  }
+  return u ? text + u : text;
+};
+
+const defOrig: TransformOrigin = ['50%', '50%'];
+const transformProperty = 'transform';
 
 /**
  * Builds a CSS/SVG transform from the tweened `x`, `y`, `z`, `rotate`,
