@@ -140,11 +140,28 @@ const bag = (container: TweenContainer): TweenRecord =>
 /**
  * Parses a relative number as written by the user.
  *
+ * Runs on every frame of a relative tween. For the usual form, a `+` or `-`
+ * sign, `=`, then a digit or `.`, it parses the text after `=` directly and
+ * applies the sign by negation, which is exact, instead of building the
+ * string `sign + rest` first: one string allocation less per call. Every
+ * other form takes the original path, so results are identical.
+ *
  * @param value - Relative value such as `"+=10"` or `"-=2.5"`
  * @returns The signed amount, e.g. `10` or `-2.5`
  */
-const relative = (value: string): number =>
-  parseFloat(value[0] + value.substr(2));
+const relative = (value: string): number => {
+  const first = value.charCodeAt(2);
+  if ((first >= 48 && first <= 57) || first === 46) {
+    const sign = value.charCodeAt(0);
+    if (sign === 43) {
+      return parseFloat(value.slice(2));
+    }
+    if (sign === 45) {
+      return -parseFloat(value.slice(2));
+    }
+  }
+  return parseFloat(value[0] + value.substr(2));
+};
 
 /**
  * Tells whether a value is a decomposed string.
@@ -677,6 +694,42 @@ export const isRGBColor = (
   (v[i - 1] === r || v[i - 3] === r || v[i - 5] === r);
 
 /**
+ * Tells whether the number token at index `i` of a decomposed string is a
+ * colour channel of an `rgb()` or `rgba()` colour, which must stay an integer.
+ *
+ * Same answer as `isRGBColor(v, i) || isRGBColor(v, i, RGBA)` for a number
+ * token, but it never reads before index `0`: a negative index is not an
+ * array element for the engine, it is looked up as a named property along the
+ * prototype chain, which is far slower than an element read.
+ *
+ * @param v - Tokens of a decomposed string
+ * @param i - Index of a number token
+ * @returns `true` when one of the tokens 1, 3 or 5 places before is `'rgb('`
+ * or `'rgba('`
+ */
+const isColorChannel = (v: TweenList, i: number): boolean => {
+  if (i < 1) {
+    return false;
+  }
+  let opening = v[i - 1];
+  if (opening === RGB || opening === RGBA) {
+    return true;
+  }
+  if (i < 3) {
+    return false;
+  }
+  opening = v[i - 3];
+  if (opening === RGB || opening === RGBA) {
+    return true;
+  }
+  if (i < 5) {
+    return false;
+  }
+  opening = v[i - 5];
+  return opening === RGB || opening === RGBA;
+};
+
+/**
  * Joins the tokens of two decomposed strings at progress `t`.
  * Relative tokens (`"+=10"`) are committed into `fromValue` when the tween
  * reaches its end (`originalT === 1`).
@@ -696,39 +749,64 @@ function recomposeString(
   let STRING_BUFFER = '';
   for (let i = 0, len = fromValue.length; i < len; i++) {
     const f = fromValue[i];
+    // Literal text (and anything else that is not a number) is copied as is.
+    if (typeof f !== 'number') {
+      STRING_BUFFER += f;
+      continue;
+    }
     const e = toValue[i];
-    if (f !== e || typeof f !== 'number' || typeof e === 'number') {
-      const isRelative =
-        typeof f === 'number' && typeof e === 'string' && e[1] === '=';
-      let currentValue: TweenValue =
-        typeof f !== 'number'
-          ? f
-          : typeof e === 'string' && e[1] === '='
-            ? f + relative(e) * t
-            : typeof e === 'number'
-              ? f + (e - f) * t
-              : f + (Number(e) - f) * t;
-      if (
-        typeof currentValue === 'number' &&
-        (isRGBColor(fromValue, i) || isRGBColor(fromValue, i, RGBA))
-      ) {
+    let currentValue: number;
+    if (typeof e === 'number') {
+      currentValue = f + (e - f) * t;
+    } else if (typeof e === 'string' && e[1] === '=') {
+      currentValue = f + relative(e) * t;
+      if (isColorChannel(fromValue, i)) {
         currentValue |= 0;
       }
       STRING_BUFFER += currentValue;
-      if (
-        isRelative &&
-        originalT === 1 &&
-        typeof f === 'number' &&
-        typeof e === 'string'
-      ) {
+      if (originalT === 1) {
         fromValue[i] = f + relative(e);
       }
+      continue;
     } else {
-      STRING_BUFFER += f;
+      currentValue = f + (Number(e) - f) * t;
     }
+    if (isColorChannel(fromValue, i)) {
+      currentValue |= 0;
+    }
+    STRING_BUFFER += currentValue;
   }
   return STRING_BUFFER;
 }
+
+/**
+ * Number-to-number step of {@link recompose}, done without the full call:
+ * writes `from + (to - from) * t` into `target[key]` and reads it back, as the
+ * full call does for its return value (the read is kept because the target
+ * is the user's object and may have accessors).
+ *
+ * The parameter names and the assignment are spelled exactly as in
+ * {@link recompose}: JavaScriptCore quotes the source text of a failing
+ * expression in its `TypeError` message, so this keeps thrown errors
+ * identical on Bun.
+ *
+ * @param objBag - Container that receives the interpolated value
+ * @param prop - Property to write
+ * @param fromValue - Start number
+ * @param toValue - End number, different from `fromValue`
+ * @param t - Eased progress
+ */
+const lerpInto = (
+  objBag: TweenRecord,
+  prop: TweenKey,
+  fromValue: number,
+  toValue: number,
+  t: number
+): void => {
+  objBag[prop] = fromValue + (toValue - fromValue) * t;
+  // biome-ignore lint/complexity/noUselessStatement: read kept for accessors
+  objBag[prop];
+};
 
 /**
  * Writes the interpolated value of `prop` at progress `t` into `obj[prop]`.
@@ -807,33 +885,33 @@ export function recompose(
     } else if (Array.isArray(fromValue) && fromValue[0] !== STRING_PROP) {
       const toList = bag(toValue);
       for (let i = 0, len = fromValue.length; i < len; i++) {
-        if (fromValue[i] === toList[i] || typeof objBag[prop] === 'string') {
+        const f = fromValue[i];
+        const e = toList[i];
+        if (f === e || typeof objBag[prop] === 'string') {
           continue;
         }
-        recompose(
-          i,
-          objBag[prop] as TweenContainer,
-          fromValue,
-          toValue,
-          t,
-          originalT
-        );
+        const target = objBag[prop] as TweenContainer;
+        if (typeof f === 'number' && typeof e === 'number') {
+          lerpInto(bag(target), i, f, e, t);
+        } else {
+          recompose(i, target, fromValue, toValue, t, originalT);
+        }
       }
     } else if (!Array.isArray(fromValue) || !fromValue.isString) {
       const fromRecord = bag(fromValue);
       const toRecord = bag(toValue);
       for (const i in fromRecord) {
-        if (fromRecord[i] === toRecord[i]) {
+        const f = fromRecord[i];
+        const e = toRecord[i];
+        if (f === e) {
           continue;
         }
-        recompose(
-          i,
-          objBag[prop] as TweenContainer,
-          fromValue,
-          toValue,
-          t,
-          originalT
-        );
+        const target = objBag[prop] as TweenContainer;
+        if (typeof f === 'number' && typeof e === 'number') {
+          lerpInto(bag(target), i, f, e, t);
+        } else {
+          recompose(i, target, fromValue, toValue, t, originalT);
+        }
       }
     }
   } else if (typeof fromValue === 'number') {
