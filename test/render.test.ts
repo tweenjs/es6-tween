@@ -284,24 +284,27 @@ await test('Render: values are truncated, and written back', { skip }, () => {
 });
 
 await test('Render: transform families and default order', { skip }, () => {
-  const one = 'scale3d(2,3,1) ';
-  // Quirk: one whole scale per name present, `scaleY` counting twice
+  // One function for every axis: repeating it would scale more than once
   assert.deepEqual(
     render([
       ['scaleY', 3],
       ['scaleX', 2]
     ]),
-    [`WebkitTransform=${one}${one}${one}`]
+    ['WebkitTransform=scale3d(2,3,1) ']
   );
   assert.deepEqual(
     render([
       ['scaleX', 2],
       ['scale', 4]
     ]),
-    ['WebkitTransform=scale3d(2,4,4) scale3d(2,4,4) ']
+    ['WebkitTransform=scale3d(2,4,4) ']
   );
-  // Quirk: `scaleZ` alone is not in the default order
-  assert.deepEqual(render([['scaleZ', 2]]), []);
+  assert.deepEqual(render([['scaleY', 3]]), [
+    'WebkitTransform=scale3d(1,3,1) '
+  ]);
+  assert.deepEqual(render([['scaleZ', 2]]), [
+    'WebkitTransform=scale3d(1,1,2) '
+  ]);
   assert.deepEqual(
     render([
       ['skew', '1deg'],
@@ -342,6 +345,27 @@ await test('Render: custom transform order', { skip }, () => {
   );
   // Quirk: a short order is completed in place, on the array of the caller
   assert.equal(order.length, 16);
+});
+
+await test('Render: custom order writes one scale, at its first name', { skip }, () => {
+  assert.deepEqual(
+    render(
+      [
+        ['scaleX', 2],
+        ['scaleY', 3],
+        ['rotate', 4],
+        ['scaleZ', 5]
+      ],
+      { transformOrder: ['scaleY', 'rotate', 'scaleX'] }
+    ),
+    ['WebkitTransform=scale3d(2,3,5) rotate(4deg) ']
+  );
+});
+
+await test('Render: the default order names every axis once', { skip }, () => {
+  const order = prepare([['x', 1]]).transformOrder as string[];
+  assert.equal(new Set(order).size, order.length);
+  assert.deepEqual(order.slice(4, 8), ['scaleX', 'scaleY', 'scaleZ', 'scale']);
 });
 
 await test('Render: a mutated default order is honoured', { skip }, () => {

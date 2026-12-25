@@ -402,7 +402,7 @@ const defaultTransformOrder = [
   'z',
   'scaleX',
   'scaleY',
-  'scaleY',
+  'scaleZ',
   'scale',
   'rotateX',
   'rotateY',
@@ -796,6 +796,7 @@ const CSSPlugin: CSSRenderer = {
     let transform = '';
     let cssFilter = '';
     let translateSet = false;
+    let scaleSet = false;
 
     for (const p in style) {
       let value: unknown = style[p];
@@ -838,28 +839,22 @@ const CSSPlugin: CSSRenderer = {
 
     if (isPristineDefaultOrder(transformOrder)) {
       // Writes what the generic loop below writes for the default order, but
-      // with named loads (cheaper than keyed loads of mostly-missing names),
-      // and builds the translation and the scale once: every name of a
-      // family appends the same text.
-      const { transformPerspective, x, y, z, scaleX, scaleY, scale } = style;
+      // with named loads (cheaper than keyed loads of mostly-missing names).
+      const { transformPerspective, x, y, z } = style;
       if (transformPerspective !== undefined) {
         transform += 'perspective(' + String(transformPerspective) + ') ';
       }
       if (x !== undefined || y !== undefined || z !== undefined) {
         transform += translatePart(x, y, z, is3DNode, pxsfx);
       }
-      if (scaleX !== undefined || scaleY !== undefined || scale !== undefined) {
-        const part = scalePart(scale, scaleX, scaleY, style.scaleZ, is3DNode);
-        if (scaleX !== undefined) {
-          transform += part;
-        }
-        if (scaleY !== undefined) {
-          // `scaleY` is listed twice in the default order
-          transform += part + part;
-        }
-        if (scale !== undefined) {
-          transform += part;
-        }
+      const { scaleX, scaleY, scaleZ, scale } = style;
+      if (
+        scaleX !== undefined ||
+        scaleY !== undefined ||
+        scaleZ !== undefined ||
+        scale !== undefined
+      ) {
+        transform += scalePart(scale, scaleX, scaleY, scaleZ, is3DNode);
       }
       const { rotateX, rotateY, rotateZ, rotate, skewX, skewY, skew } = style;
       if (rotateX !== undefined) {
@@ -904,13 +899,17 @@ const CSSPlugin: CSSRenderer = {
             p === 'scaleY' ||
             p === 'scaleZ'
           ) {
-            transform += scalePart(
-              style.scale,
-              style.scaleX,
-              style.scaleY,
-              style.scaleZ,
-              is3DNode
-            );
+            // One function holds every axis: a second one would scale again
+            if (!scaleSet) {
+              transform += scalePart(
+                style.scale,
+                style.scaleX,
+                style.scaleY,
+                style.scaleZ,
+                is3DNode
+              );
+              scaleSet = true;
+            }
           } else if (p === 'transformPerspective') {
             transform += 'perspective(' + String(style[p]) + ') ';
           } else if (p === 'rotate' || p === 'rotateZ') {
