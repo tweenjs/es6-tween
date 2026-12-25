@@ -299,6 +299,17 @@ await test('morph draws curves of different types', { skip }, () => {
   assert.equal(draw(wave, wave)[1], 'path d=M10,10Q20,40,30,10Q40,-20,50,10');
 });
 
+await test('morph draws all of an end shape with more points', { skip }, () => {
+  // The last quarter of the circle used to be missing
+  const circle = new SVGElement('circle', { cx: '50', cy: '50', r: '40' });
+  const frame = tween('morph', new SVGPathElement('path'), 'M0,0L10,0L10,10Z', circle);
+  const points = ends((frame(1) as [string])[0]).map((point) =>
+    point.split(',').map((v) => Math.round(+v)).join()
+  );
+  assert.equal(points.at(-1), points[0]);
+  assert.deepEqual(new Set(points), new Set(['50,10', '90,50', '50,90', '10,50']));
+});
+
 await test('draw writes the dash offset and array', { skip }, () => {
   const frame = tween(
     'draw',

@@ -410,17 +410,44 @@ const isStraightCubic = (
 };
 
 /**
+ * Tells whether the points from an index on draw nothing: each is a
+ * `moveTo` or lies on the point before it.
+ *
+ * @param points - Points of the outline
+ * @param start - Index of the first point to look at
+ * @returns `true` when the outline looks the same without these points
+ */
+const isRestInvisible = (points: Point[], start: number): boolean => {
+  for (let i = start; i < points.length; i++) {
+    const previous = points[i - 1];
+    const point = points[i] as Point;
+    if (point.moveTo) {
+      continue;
+    }
+    if (
+      !previous ||
+      point.x !== previous.x ||
+      point.y !== previous.y ||
+      (point.curve && !isStraightCubic(previous, point))
+    ) {
+      return false;
+    }
+  }
+  return true;
+};
+
+/**
  * Tells whether `interpolatePath` can draw both outlines completely. It
- * writes nothing for an arc or for a cubic curve that becomes a quadratic
- * one, and keeps only one control point of a cubic curve that faces a
- * quadratic one.
+ * stops at the end of the start outline, writes nothing for an arc or for a
+ * cubic curve that becomes a quadratic one, and keeps only one control point
+ * of a cubic curve that faces a quadratic one.
  *
  * @param from - Points of the start shape
  * @param to - Points of the end shape
  * @returns `false` when a part of either shape would be missing
  */
 export const isDrawable = (from: Point[], to: Point[]): boolean => {
-  if (from.length > to.length) {
+  if (from.length > to.length || !isRestInvisible(to, from.length)) {
     return false;
   }
   for (let i = 0; i < from.length; i++) {

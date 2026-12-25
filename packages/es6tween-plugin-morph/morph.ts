@@ -179,9 +179,9 @@ export const morph: TweenPlugin<MorphState, MorphValue> = {
       fixParam
     );
     // `autoFix` can leave outlines a frame cannot draw: a start outline
-    // longer than the end one (every frame would throw), or curves of
-    // different types (parts would be missing). It changed the points: read
-    // them again
+    // longer than the end one (every frame would throw), a shorter one or
+    // curves of different types (parts would be missing). It changed the
+    // points: read them again
     if (!isRings(a) && !isRings(b) && !isDrawable(a, b)) {
       const fix = a.length > b.length ? fixOutlines : curveOutlines;
       [a, b] = fix(
