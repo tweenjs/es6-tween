@@ -5,7 +5,12 @@
 export interface TweenNode {
   /** Present on DOM nodes; tells nodes apart from plain objects. */
   nodeType?: number;
-  /** Written by the node cache to find tweens that share the node. */
+  /**
+   * Former id of the node cache.
+   *
+   * @deprecated No longer read or written: the cache keeps its entry on the
+   * node under a private symbol.
+   */
   queueID?: string;
 }
 

@@ -12,7 +12,7 @@ import Interpolation, {
   type InterpolationFunction,
   type InterpolationInput
 } from './Interpolation.ts';
-import NodeCache, { Store } from './NodeCache.ts';
+import NodeCache, { cacheEntry } from './NodeCache.ts';
 import Selector, { type SelectorInput, type TweenNode } from './selector.ts';
 import {
   decompose,
@@ -858,8 +858,8 @@ class Tween<
     SET_NESTED(object);
     SET_NESTED(_valuesEnd);
 
-    if (node && node.queueID) {
-      const prevTweenByNode = Store[node.queueID];
+    if (node) {
+      const prevTweenByNode = cacheEntry(node);
       if (
         prevTweenByNode &&
         prevTweenByNode.propNormaliseRequired &&

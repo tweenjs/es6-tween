@@ -15,31 +15,35 @@ export interface NodeCacheEntry {
   normalisedProp?: boolean;
 }
 
-/** Last tween per node, keyed by the node's `queueID`. */
-export const Store: Record<string, NodeCacheEntry> = {};
+/**
+ * Property of a node that holds its cache entry.
+ *
+ * A symbol of this module: neither markup (`<form><input name="...">`) nor a
+ * key from JSON can create or replace it, and the entry is freed together with
+ * its node because nothing else refers to it. Writing it to a new node is also
+ * two to five times cheaper than an entry in a `WeakMap`.
+ */
+const ENTRY: unique symbol = Symbol('es6-tween.node');
 
-/** Timestamp the last generated id was made from; `NaN` before the first. */
-let lastIdTime = Number.NaN;
-/** Id generated for {@link lastIdTime}. */
-let lastId = '';
+/** Cache entry together with the node it was made for. */
+interface OwnedEntry extends NodeCacheEntry {
+  /** Tells the entry of a node from one copied over by `Object.assign` */
+  owner: TweenNode;
+}
+
+/** A node as this module sees it. */
+type CachedNode = TweenNode & { [ENTRY]?: OwnedEntry };
 
 /**
- * Returns the queue id for a node created at `time`: `'q_' + time`.
+ * Looks up the cache entry of a node.
  *
- * Nodes that claim an id within the same millisecond get the very same
- * string instance. Engines cache the hash of a string on the string itself,
- * so reusing the instance turns the `Store` lookup into a cached-hash probe
- * instead of flattening and hashing a freshly concatenated string every call.
- *
- * @param time - Value of `Date.now()` when the node was claimed
- * @returns The id, equal to `'q_' + time`
+ * @param node - Node a tween is bound to
+ * @returns The entry; `undefined` when no tween has claimed the node
  */
-function queueId(time: number): string {
-  if (time !== lastIdTime) {
-    lastIdTime = time;
-    lastId = 'q_' + time;
-  }
-  return lastId;
+export function cacheEntry(node: TweenNode): NodeCacheEntry | undefined {
+  const entry = (node as CachedNode)[ENTRY];
+  // An entry found on a clone or through the prototype chain is another node's
+  return entry !== undefined && entry.owner === node ? entry : undefined;
 }
 
 /**
@@ -61,11 +65,7 @@ export default function NodeCache<O extends TweenContainer | null | undefined>(
   if (!node || !node.nodeType) {
     return object;
   }
-  const ID = node.queueID || queueId(Date.now());
-  if (!node.queueID) {
-    node.queueID = ID;
-  }
-  const storeID = Store[ID];
+  const storeID = cacheEntry(node);
   if (storeID) {
     if (
       storeID.object === object &&
@@ -90,13 +90,13 @@ export default function NodeCache<O extends TweenContainer | null | undefined>(
   }
 
   if (typeof object === 'object' && !!object) {
-    const entry: NodeCacheEntry = {
+    (node as CachedNode)[ENTRY] = {
+      owner: node,
       tween,
       object,
       propNormaliseRequired: false
     };
-    Store[ID] = entry;
-    return entry.object;
+    return object;
   }
 
   return object;
