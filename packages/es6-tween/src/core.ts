@@ -81,6 +81,19 @@ export interface TweenPlugin<S extends object = object, V = unknown> {
   ): unknown;
   /** Skip the core's own processing of this property. */
   skipProcess?: boolean;
+  /**
+   * `update` works from `start`, `end`, `value` and `elapsed` alone and never
+   * looks at `currentValue`.
+   *
+   * The core then leaves out the interpolation of strings, lists and nested
+   * objects where nobody needs the result: `object[property]`, and with it
+   * `currentValue`, keeps its last value until the last frame. Every frame is
+   * still interpolated while the tween has a listener for any event, or is
+   * drawn by a renderer.
+   *
+   * @defaultValue `false`
+   */
+  ignoresValue?: boolean;
 }
 
 /**

@@ -1516,7 +1516,18 @@ class Tween<
           objectBag[property] = end(value);
         } else if (typeof end === 'string' && typeof start === 'number') {
           objectBag[property] = start + relative(end) * value;
-        } else {
+        } else if (
+          !plugin?.ignoresValue ||
+          !plugin.update ||
+          // Someone else may look at the object
+          __render ||
+          this._listeners.size !== 0 ||
+          // The first and the last value are always there. The last one also
+          // commits relative values
+          !_onStartCallbackFired ||
+          elapsed === 0 ||
+          elapsed === 1
+        ) {
           recompose(
             property,
             objectBag,

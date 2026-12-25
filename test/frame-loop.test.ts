@@ -11,6 +11,7 @@ import {
   removeAll,
   update
 } from '../packages/es6-tween/src/index.ts';
+import type { TweenPlugin } from '../packages/es6-tween/src/index.ts';
 
 afterEach(() => {
   removeAll();
@@ -111,5 +112,41 @@ describe('properties of a running tween', () => {
       .start(0)
       .update(500);
     assert.deepEqual({ ...object }, { a: 25, b: 50, valueOf: 50 });
+  });
+});
+
+describe('ignoresValue', () => {
+  const plugin = (values: unknown[]): TweenPlugin<object, unknown> => ({
+    ignoresValue: true,
+    update(_current, _start, _end, value) {
+      values.push(value);
+    }
+  });
+
+  test('the value is left out between the first and the last frame', (t) => {
+    t.after(() => delete Plugins.frameLoopText);
+    const values: unknown[] = [];
+    Plugins.frameLoopText = plugin(values);
+    const object = { frameLoopText: '0px' };
+    const tween = new Tween(object).to({ frameLoopText: '100px' }, 1000).start(0);
+    tween.update(100);
+    assert.equal(object.frameLoopText, '10px');
+    tween.update(500);
+    assert.equal(object.frameLoopText, '10px');
+    tween.update(1000);
+    assert.equal(object.frameLoopText, '100px');
+    assert.deepEqual(values, [0.1, 0.5, 1]);
+  });
+
+  test('a listener of the tween gets every value', (t) => {
+    t.after(() => delete Plugins.frameLoopText);
+    Plugins.frameLoopText = plugin([]);
+    const seen: string[] = [];
+    const tween = new Tween({ frameLoopText: '0px' })
+      .to({ frameLoopText: '100px' }, 1000)
+      .on('update', (object) => seen.push(object.frameLoopText))
+      .start(0);
+    for (const time of [100, 500, 1000]) tween.update(time);
+    assert.deepEqual(seen, ['10px', '50px', '100px']);
   });
 });
