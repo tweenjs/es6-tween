@@ -175,7 +175,8 @@ const isStringList = (value: TweenValue): value is TweenList =>
  *
  * It judges one step, not a path: `"a.__proto__.b"` has to be split first.
  *
- * @param key - One property name
+ * @param key - One property name. Anything else, such as the list
+ * `['__proto__']`, is judged by the name it turns into as a key
  * @returns `true` for the three unsafe names
  * @example
  * ```ts
@@ -186,6 +187,9 @@ const isStringList = (value: TweenValue): value is TweenList =>
  * ```
  */
 export const isUnsafeKey = (key: string): boolean => {
+  if (typeof key !== 'string') {
+    return typeof key === 'object' && key !== null && isUnsafeKey(String(key));
+  }
   // Runs for every nested key on every frame: most keys leave at the length
   const { length } = key;
   return length === 9
@@ -482,6 +486,10 @@ export function decompose(
   to: TweenContainer
 ): unknown {
   cyclesCut = false;
+  if (typeof prop === 'object') {
+    // `['__proto__']` is that name as soon as it is used as a key
+    prop = String(prop);
+  }
   return prepare(prop, obj, from, to, from, to, 0);
 }
 
@@ -788,6 +796,10 @@ export function recompose(
   originalT?: number,
   stringBuffer?: boolean
 ): TweenValue {
+  if (typeof prop === 'object') {
+    // See `decompose`
+    prop = String(prop);
+  }
   // In string mode there is no output container and `from`/`to` are values.
   const objBag = obj as TweenRecord;
   if (typeof prop === 'string' && isUnsafeKey(prop) && leadsOutside(objBag, prop)) {

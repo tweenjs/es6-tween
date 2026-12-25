@@ -513,6 +513,30 @@ await test('isUnsafeKey knows the three names', () => {
   }
 });
 
+await test('Security: a list as a key counts as the name it turns into', () => {
+  // `obj[['__proto__']]` reads the same property as `obj.__proto__`
+  const key = ['__proto__'] as unknown as string;
+  assert.equal(utils.isUnsafeKey(key), true);
+  assert.equal(utils.isUnsafeKey(['x'] as unknown as string), false);
+  const payload = (): Record<string, unknown> =>
+    Object.defineProperty({}, '__proto__', {
+      value: { polluted: 5 },
+      enumerable: true,
+      configurable: true,
+      writable: true
+    }) as Record<string, unknown>;
+  try {
+    const target = {};
+    const from = {};
+    utils.decompose(key, target, from, payload() as never);
+    utils.recompose(key, target, from, payload() as never, 1, 1);
+    utils.recompose(key, target, payload() as never, payload() as never, 1, 1);
+    assert.equal(({} as Record<string, unknown>).polluted, undefined);
+  } finally {
+    delete (Object.prototype as unknown as Record<string, unknown>).polluted;
+  }
+});
+
 await test('Security: dotted keys cannot reach shared objects', () => {
   for (const key of [
     '__proto__.p',
