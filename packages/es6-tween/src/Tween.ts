@@ -20,6 +20,7 @@ import {
   recompose,
   deepCopy,
   isUnsafeKey,
+  restore,
   SET_NESTED,
   EVENT_UPDATE,
   EVENT_COMPLETE,
@@ -1320,7 +1321,10 @@ class Tween<
       for (const property in startBag) {
         const start = startBag[property];
 
-        objectBag[property] = start;
+        objectBag[property] =
+          typeof start === 'object'
+            ? restore(objectBag[property], start)
+            : start;
       }
     }
 

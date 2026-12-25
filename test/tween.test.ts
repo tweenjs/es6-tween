@@ -443,4 +443,50 @@ describe('values of several runs', () => {
     }
     assert.deepEqual(numbers, [{ width: 50 }, { width: 55 }]);
   });
+
+  test('a restarted tween begins with the values it had', () => {
+    const point = { x: 0, label: '0px' };
+    const object = { point, list: [0, [0]], text: '1px' };
+    const tween = new Tween(object)
+      .to({ point: { x: 10, label: '10px' }, list: [10, [10]], text: '3px' }, 100)
+      .start(0);
+    for (let round = 0; round < 3; round++) {
+      tween.update(50);
+      assert.deepEqual(object, {
+        point: { x: 5, label: '5px' },
+        list: [5, [5]],
+        text: '2px'
+      });
+      tween.update(100);
+      tween.reassignValues(0);
+      // Also while a delay passes: text is text, not a list of its parts
+      assert.deepEqual(object, {
+        point: { x: 0, label: '0px' },
+        list: [0, [0]],
+        text: '1px'
+      });
+      assert.equal(object.point, point);
+    }
+  });
+
+  test('restarting values that contain themselves ends', () => {
+    interface Item {
+      x: number;
+      self?: Item;
+    }
+    const loop = (x: number): Item => {
+      const item: Item = { x };
+      item.self = item;
+      return item;
+    };
+    const object = { item: loop(0), list: [loop(1)] };
+    const tween = new Tween(object)
+      .to({ item: loop(10), list: [loop(11)] }, 100)
+      .start(0);
+    tween.update(50);
+    tween.reassignValues(0);
+    assert.equal(object.item.x, 0);
+    assert.equal(object.item.self, object.item);
+    assert.equal(object.list[0]?.x, 1);
+  });
 });

@@ -889,6 +889,67 @@ export function recompose(
   return objBag[prop];
 }
 
+/**
+ * Puts a start value back, for a tween that begins again.
+ *
+ * Values inside `current` are written one by one, so that `current` stays the
+ * object the user knows and never becomes the start value itself: the next
+ * frame would change it. Strings are joined from their tokens.
+ *
+ * @param current - Value the tweened object has now
+ * @param start - Prepared start value
+ * @param done - Containers written so far, and new ones by their start value
+ * @returns The value to store in the tweened object
+ * @internal
+ */
+export function restore(
+  current: TweenValue,
+  start: TweenValue,
+  done: Map<TweenContainer, TweenContainer> = new Map()
+): TweenValue {
+  if (!isContainer(start) || (!Array.isArray(start) && start.nodeType)) {
+    return start;
+  }
+  if (isStringList(start)) {
+    return joinText(start);
+  }
+  const isList = Array.isArray(start);
+  let target = done.get(start);
+  if (
+    isContainer(current) &&
+    current !== start &&
+    Array.isArray(current) === isList &&
+    !bag(current).nodeType
+  ) {
+    target = current;
+  } else if (!target) {
+    target = isList ? [] : {};
+    done.set(start, target);
+  }
+  if (done.has(target)) {
+    // Values that contain themselves
+    return target;
+  }
+  done.set(target, target);
+  const targetBag = bag(target);
+  const startBag = bag(start);
+  for (const key in startBag) {
+    const value = startBag[key];
+    if (
+      value === undefined ||
+      (isUnsafeKey(key) && leadsOutside(target, key))
+    ) {
+      continue;
+    }
+    const before = targetBag[key];
+    const after = restore(before, value, done);
+    if (after !== before) {
+      targetBag[key] = after;
+    }
+  }
+  return target;
+}
+
 // Dot notation => Object structure converter
 // example
 // {'scale.x.y.z':'VALUE'} => {scale:{x:{y:{z:'VALUE'}}}}
