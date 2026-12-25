@@ -343,7 +343,7 @@ await test('morph approximates shapes of any size', { skip }, () => {
 });
 
 await test('morph reads numbers with very many digits', { skip }, () => {
-  // `svg-points` alone needs a quarter of an hour for this
+  // `svg-points` needs a quarter of an hour for this
   const digits = '1'.repeat(1_000_000);
   const start = `M0,0L0.${digits},${'0'.repeat(5000)}7L5,5`;
   const frame = tween('morph', new SVGPathElement('path'), start, 'M0,0L1,1L5,5');
@@ -387,6 +387,36 @@ await test('plug-ins leave the nodes given to them alone', { skip }, () => {
       assert.equal(to.style.fill, '#ff8800');
     }
   }
+});
+
+/**
+ * Draws the first and the last frame of a morph.
+ *
+ * @param from - Start value
+ * @param to - End value
+ * @returns Path data of both, numbers rounded to two digits
+ */
+const firstAndLast = (from: unknown, to: unknown): [string, string] => {
+  const frame = tween('morph', new SVGPathElement('path'), from, to);
+  const draw = (v: number): string =>
+    (frame(v) as [string])[0]
+      .slice('path d='.length)
+      .replace(/-?[0-9][0-9.]*(e[-+]?[0-9]+)?/g, (n) => String(+(+n).toFixed(2)));
+  return [draw(0), draw(1)];
+};
+
+await test('morph reads path data as SVG does', { skip }, () => {
+  for (const [d, same] of [
+    ['M0 0\n10 0\t10\r\n10', 'M0,0L10,0L10,10'],
+    ['M0,0L1.5e1,0L15,2.5E-1', 'M0,0L15,0L15,0.25'],
+    ['M0,0A5 5 0 0110 0A5 5 0 01.5.5', 'M0,0A5,5 0 0 1 10,0A5,5 0 0 1 0.5,0.5'],
+    ['M.5.5-1-1', 'M0.5,0.5L-1,-1']
+  ] as const) {
+    assert.deepEqual(firstAndLast(d, d), firstAndLast(same, same), d);
+  }
+  const polygon = (points: string): Element => new SVGElement('polygon', { points });
+  const [first] = firstAndLast(polygon('\n 0,0 10,0 10,10 0,10 \n'), bigger);
+  assert.equal(first, square);
 });
 
 await test('draw writes the dash offset and array', { skip }, () => {
