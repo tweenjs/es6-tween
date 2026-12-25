@@ -484,6 +484,7 @@ const getAll = (): Ticker[] => {
     _slots.clear();
     _indexed = false;
     _compact();
+    _changes++;
   }
   return _tweens;
 };
@@ -521,8 +522,10 @@ const removeAll = (): void => {
   }
   _tweens.length = 0;
   _holes = 0;
-  _slots.clear();
-  _indexed = false;
+  if (_indexed) {
+    _slots.clear();
+    _indexed = false;
+  }
   _changes++;
   cancelAnimationFrame(_tick);
   isStarted = false;
@@ -626,6 +629,9 @@ const _run = (
   let first = live;
   // Slot to stop at, if there are no more holes before it
   let stop = live;
+  // These two only change together with `_changes`
+  let shared = _shared;
+  let unchecked = _unchecked;
   while (slot < stop) {
     // As many tickers as there are slots up to `stop` are left, so this is filled
     const tween = _tweens[slot++]!;
@@ -636,20 +642,26 @@ const _run = (
     }
     frame.next = slot;
     if (
-      _unchecked &&
+      unchecked &&
       typeof (tween as Ticker | undefined)?.update !== 'function'
     ) {
       continue;
     }
     tween.update(time, preserve);
 
-    if (changes !== _changes || length !== _tweens.length) {
+    // Only the holder of the list can change it without the scheduler's help
+    if (
+      changes !== _changes ||
+      (shared && length !== _tweens.length)
+    ) {
       const before = live;
       // Place of the running ticker, counted like the loop always did: a place
       // given up by one ticker and taken by another is used up.
       let place = slot - holes - 1 + waiting;
       const isFirst = slot - holes <= first;
       changes = _changes;
+      shared = _shared;
+      unchecked = _unchecked;
       length = _tweens.length;
       live = length - _holes;
       if (live >= before) {
