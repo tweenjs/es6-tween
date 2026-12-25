@@ -1017,16 +1017,15 @@ class Tween<
             continue;
           }
           startBag[property] = start;
-          if (Array.isArray(end)) {
+          // The tokens of a string (another tween with the same end values has
+          // split it) are a string still, not a list to go through
+          if (Array.isArray(end) && !(end.isString && !Array.isArray(start))) {
             if (!Array.isArray(start)) {
               // A list of its own: the array belongs to the caller, who may
               // give it to several tweens
               const list: TweenList = [decomposeString(start)];
               for (let i = 0, len = end.length; i < len; i++) {
                 list.push(decomposeString(end[i]));
-              }
-              if (end.isString) {
-                list.isString = true;
               }
               if (endBag === given) {
                 _valuesEnd = this._valuesEnd = safeCopy(given);

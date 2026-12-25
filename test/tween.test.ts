@@ -419,3 +419,28 @@ describe('end values given to several tweens', () => {
     assert.deepEqual(to, { x: [5, 10], s: ['5px', '10px'] });
   });
 });
+
+describe('values of several runs', () => {
+  test('tweens can share end values with text', () => {
+    const to = { width: '100px', at: { left: '10%' } };
+    const boxes = [0, 1, 2].map((i) => ({
+      width: `${i}px`,
+      at: { left: `${i}%` }
+    }));
+    const tweens = boxes.map((box) => new Tween(box).to(to, 100).start(0));
+    for (const tween of tweens) {
+      tween.update(50);
+    }
+    assert.deepEqual(
+      boxes.map((box) => `${box.width} ${box.at.left}`),
+      ['50px 5%', '50.5px 5.5%', '51px 6%']
+    );
+    // A number stays a number, for the first tween and for the next ones
+    const numbers = [{ width: 0 }, { width: 10 }];
+    const mixed = { width: '100px' };
+    for (const box of numbers) {
+      new Tween(box).to(mixed, 100).start(0).update(50);
+    }
+    assert.deepEqual(numbers, [{ width: 50 }, { width: 55 }]);
+  });
+});
