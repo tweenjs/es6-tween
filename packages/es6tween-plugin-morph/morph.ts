@@ -17,7 +17,9 @@ import {
   type ShapeType
 } from 'svg-points';
 import {
+  curveOutlines,
   fixOutlines,
+  isDrawable,
   nodeFetch,
   safePoints,
   type MainAttributes,
@@ -176,11 +178,13 @@ export const morph: TweenPlugin<MorphState, MorphValue> = {
       readPoints(shape2, endOptions),
       fixParam
     );
-    // A start outline longer than the end one has points with nothing to
-    // interpolate to, and every frame would throw. `autoFix` changed the
-    // points: read them again
-    if (!isRings(a) && !isRings(b) && a.length > b.length) {
-      [a, b] = fixOutlines(
+    // `autoFix` can leave outlines a frame cannot draw: a start outline
+    // longer than the end one (every frame would throw), or curves of
+    // different types (parts would be missing). It changed the points: read
+    // them again
+    if (!isRings(a) && !isRings(b) && !isDrawable(a, b)) {
+      const fix = a.length > b.length ? fixOutlines : curveOutlines;
+      [a, b] = fix(
         readPoints(shape1, startOptions),
         readPoints(shape2, endOptions),
         fixParam

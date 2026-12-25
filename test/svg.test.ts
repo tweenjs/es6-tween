@@ -187,11 +187,13 @@ await test('morph replaces other shapes with a path', { skip }, () => {
   assert.deepEqual(drawn.slice(1), ['style fill=red']);
 });
 
-await test('morph drops arcs from the outline', { skip }, () => {
-  // Known bug: a pair of arcs writes nothing
+await test('morph draws arcs as curves', { skip }, () => {
+  // A pair of arcs used to write nothing
   const arc = 'M0,0A5,5 0 0 1 10,0';
   const frame = tween('morph', new SVGPathElement('path'), arc, arc);
-  assert.deepEqual(frame(0.5), ['path d=M0,0']);
+  const [d] = frame(0.5) as [string];
+  assert.match(d, /^path d=M0,0C/);
+  assert.match(d, /,10,0$/);
 });
 
 /**
@@ -269,6 +271,32 @@ await test('morph returns for shapes without a size', { skip }, () => {
   // A curve with a part missing is drawn as a line, not as `NaN`
   const frame = tween('morph', new SVGPathElement('path'), 'M0,0Q x,5 9,9 1,1', square);
   assert.doesNotMatch((frame(0) as [string])[0].split('L')[0] ?? '', /NaN/);
+});
+
+await test('morph draws curves of different types', { skip }, () => {
+  const circle = new SVGElement('circle', { cx: '50', cy: '50', r: '40' });
+  const ellipse = new SVGElement('ellipse', { cx: '50', cy: '50', rx: '20', ry: '30' });
+  const wave = 'M10,10Q20,40 30,10Q40,-20 50,10';
+  const cubic = 'M0,0C0,10 10,10 10,0C20,30 40,30 50,0';
+  const draw = (from: unknown, to: unknown): [string, string] => {
+    const frame = tween('morph', new SVGPathElement('path'), from, to);
+    return [(frame(0) as [string])[0], (frame(1) as [string])[0]];
+  };
+  // These used to draw nothing but the first point: 'M50,10'
+  const [round, oval] = draw(circle, ellipse);
+  const near = (d: string): string[] =>
+    ends(d).map((point) => point.split(',').map((v) => Math.round(+v)).join());
+  assert.deepEqual(near(round), ['50,10', '90,50', '50,90', '10,50', '50,10']);
+  assert.deepEqual(near(oval), ['50,20', '70,50', '50,80', '30,50', '50,20']);
+  for (const [from, to] of [[circle, wave], [wave, circle], [cubic, wave]]) {
+    const [first, last] = draw(from, to);
+    assert.equal(first.match(/C/g)?.length, last.match(/C/g)?.length);
+    assert.ok((last.match(/C/g)?.length ?? 0) >= 2);
+  }
+  // The second control point of a cubic curve used to be left out
+  assert.equal(draw(wave, cubic)[1], `path d=${'M0,0C0,10,10,10,10,0C20,30,40,30,50,0'}`);
+  // Quadratic curves on both sides stay as they are
+  assert.equal(draw(wave, wave)[1], 'path d=M10,10Q20,40,30,10Q40,-20,50,10');
 });
 
 await test('draw writes the dash offset and array', { skip }, () => {

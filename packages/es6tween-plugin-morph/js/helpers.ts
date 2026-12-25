@@ -338,6 +338,109 @@ export const safePoints = (shape: ShapeType): Point[] => {
 };
 
 /**
+ * Converts the arcs and quadratic curves of an outline to cubic curves. Each
+ * converted segment ends exactly where it did before: `cubify` alone leaves a
+ * rounding error that makes a closed outline look open. A `moveTo` nothing is
+ * drawn from is left out, because `cubify` would turn it into a line.
+ *
+ * @param points - Points of the outline
+ * @returns The outline in lines and cubic curves
+ */
+const toCurves = (points: Point[]): Point[] => {
+  const result: Point[] = [];
+  let previous: Point | undefined;
+  for (let i = 0; i < points.length; i++) {
+    const point = points[i] as Point;
+    const next = points[i + 1];
+    if (point.moveTo && (next ? next.moveTo : result.length > 0)) {
+      continue;
+    }
+    if (previous && point.curve && point.curve.type !== 'cubic') {
+      const { x, y } = point;
+      const segment = cubify([
+        { x: previous.x, y: previous.y },
+        { x, y, curve: { ...point.curve } }
+      ]);
+      for (let j = 1; j < segment.length; j++) {
+        result.push(segment[j] as Point);
+      }
+      Object.assign(result[result.length - 1] as Point, { x, y });
+    } else {
+      result.push(point);
+    }
+    previous = point;
+  }
+  return result;
+};
+
+/**
+ * Tells whether a point ends a cubic curve that is a straight line, such as
+ * the form `autoFix` gives to a line that faces a curve: both control points
+ * lie on the line between its ends.
+ *
+ * @param previous - Point before it
+ * @param point - Point to test
+ * @returns `true` when dropping a control point does not change the drawing
+ */
+const isStraightCubic = (
+  previous: Point | undefined,
+  { x, y, curve }: Point
+): boolean => {
+  if (!previous || curve?.type !== 'cubic') {
+    return false;
+  }
+  const dx = x - previous.x;
+  const dy = y - previous.y;
+  const square = dx * dx + dy * dy;
+  // Room for the rounding errors of splitting a curve
+  const tolerance = square * 1e-9;
+  const isBetween = (cx: number, cy: number): boolean => {
+    const along = cx * dx + cy * dy;
+    return (
+      Math.abs(cx * dy - cy * dx) <= tolerance &&
+      along >= -tolerance &&
+      along <= square + tolerance &&
+      (square > 0 || (cx === 0 && cy === 0))
+    );
+  };
+  return (
+    isBetween(curve.x1 - previous.x, curve.y1 - previous.y) &&
+    isBetween(curve.x2 - previous.x, curve.y2 - previous.y)
+  );
+};
+
+/**
+ * Tells whether `interpolatePath` can draw both outlines completely. It
+ * writes nothing for an arc or for a cubic curve that becomes a quadratic
+ * one, and keeps only one control point of a cubic curve that faces a
+ * quadratic one.
+ *
+ * @param from - Points of the start shape
+ * @param to - Points of the end shape
+ * @returns `false` when a part of either shape would be missing
+ */
+export const isDrawable = (from: Point[], to: Point[]): boolean => {
+  if (from.length > to.length) {
+    return false;
+  }
+  for (let i = 0; i < from.length; i++) {
+    const a = from[i] as Point;
+    const b = to[i] as Point;
+    if (a.moveTo || !a.curve || !b.curve) {
+      continue;
+    }
+    if (
+      a.curve.type === 'arc' ||
+      (a.curve.type !== b.curve.type &&
+        !(a.curve.type === 'quadratic' && isStraightCubic(to[i - 1], b)))
+    ) {
+      return false;
+    }
+  }
+  return true;
+};
+
+/**
  * Gives two outlines the same number of points, sub-path by sub-path, by
  * splitting the longest segments of the shorter one along the segment.
  * Both are converted to cubic curves first, and straight segments facing a
@@ -416,3 +519,20 @@ export const fixOutlines = (
   const [a, b] = autoNormalise(autoReverse(from, to), to, param);
   return matchOutlines(a, b);
 };
+
+/**
+ * Like {@link fixOutlines}, for outlines that `autoFix` leaves in a form
+ * `interpolatePath` cannot draw (see {@link isDrawable}). `autoFix` only
+ * converts the outline it adds points to; here both are converted to curves
+ * before they are compared and aligned.
+ *
+ * @param from - Points of the start shape; changed in place
+ * @param to - Points of the end shape; changed in place
+ * @param param - Options of `autoFix`; `map` and `bboxCenter` are set
+ * @returns The `[from, to]` pair, with as many points on both sides
+ */
+export const curveOutlines = (
+  from: Point[],
+  to: Point[],
+  param: AutoFixParam
+): [Point[], Point[]] => fixOutlines(toCurves(from), toCurves(to), param);
