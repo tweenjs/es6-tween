@@ -7,7 +7,11 @@ import { afterEach, beforeEach, describe, test } from 'node:test';
 import {
   Interpolator,
   Tween,
-  removeAll
+  getAll,
+  removeAll,
+  update,
+  type AnyTween,
+  type TweenOptions
 } from '../packages/es6-tween/src/index.ts';
 import { relative } from '../packages/es6-tween/src/tokens.ts';
 
@@ -248,5 +252,54 @@ describe('once', () => {
     tween.once('ping', () => void tween.on('ping', () => calls++));
     tween.emit('ping');
     assert.equal(calls, 1);
+  });
+});
+
+describe('times that are negative or no number', () => {
+  const cases: Array<[string, TweenOptions]> = [
+    ['negative duration', { duration: -100 }],
+    ['negative duration, repeated', { duration: -5, repeat: 3, yoyo: true }],
+    ['NaN duration', { duration: NaN }],
+    ['text as duration', JSON.parse('{"duration":"abc"}') as TweenOptions],
+    ['NaN delay', { duration: 10, delay: NaN }],
+    ['text as delay', JSON.parse('{"duration":10,"delay":"x"}') as TweenOptions]
+  ];
+  for (const [name, options] of cases) {
+    test(`${name}: the tween ends on its target`, () => {
+      const object = { x: 0 };
+      const calls: string[] = [];
+      const next = new Tween({ y: 0 }).to({ y: 1 }, 10);
+      new Tween(object)
+        .to({ x: 1 }, options)
+        .on('complete', () => calls.push('complete'))
+        .chainedTweens(next as unknown as AnyTween)
+        .start(0);
+      update(1);
+      assert.equal(object.x, 1);
+      assert.deepEqual(calls, ['complete']);
+      assert.deepEqual(getAll(), [next]);
+      // A chained tween starts one (valid) duration later, as always
+      assert.equal(next._startTime, options.duration === 10 ? 11 : 1);
+    });
+  }
+
+  test('a negative duration still waits for the delay', () => {
+    const object = { x: 0 };
+    new Tween(object).to({ x: 1 }, -10).delay(50).start(0);
+    update(49);
+    assert.equal(object.x, 0);
+    update(50);
+    assert.equal(object.x, 1);
+    assert.equal(getAll().length, 0);
+  });
+
+  test('a frame without a time is skipped', () => {
+    const object = { x: 0 };
+    const tween = new Tween(object).to({ x: 10 }, 10).start(0);
+    tween.update(5);
+    assert.equal(tween.update(NaN), true);
+    assert.equal(object.x, 5);
+    tween.update(8);
+    assert.equal(object.x, 8);
   });
 });

@@ -1270,7 +1270,15 @@ class Tween<
       }
 
       elapsed = (time - _startTime) / _duration;
-      elapsed = elapsed > 1 ? 1 : elapsed;
+      if (!(elapsed <= 1) || _duration < 0) {
+        // `NaN` is no time at all: skip the frame. A duration, start time or
+        // delay that is negative or no number has no way to reach its end, so
+        // such a tween ends now instead of staying in the list for ever.
+        if (isNaN(time) && !isNaN(_startTime)) {
+          return true;
+        }
+        elapsed = 1;
+      }
       elapsed = this._reversed ? 1 - elapsed : elapsed;
     }
 
@@ -1438,7 +1446,9 @@ class Tween<
         if (_chainedTweensCount) {
           for (let i = 0; i < _chainedTweensCount; i++) {
             // `i < _chainedTweensCount` guarantees the slot is filled
-            this._chainedTweens[i]!.start(time + _duration);
+            this._chainedTweens[i]!.start(
+              _duration > 0 ? time + _duration : time
+            );
           }
         }
 
