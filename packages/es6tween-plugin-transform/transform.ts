@@ -99,26 +99,29 @@ const getBBox = function (
   return bbox;
 };
 
-/** Properties this plugin turns into transform functions. */
-const transform3dMap: Record<string, true> = {
-  x: true,
-  y: true,
-  skew: true,
-  scale: true,
-  scaleX: true,
-  scaleY: true,
-  scaleZ: true,
-  scale3d: true,
-  translate: true,
-  skewX: true,
-  skewY: true,
-  translate3d: true,
-  z: true,
-  rotate: true,
-  rotateX: true,
-  rotateY: true,
-  rotateZ: true
-};
+/**
+ * Properties this plugin turns into transform functions. A `Set`, so that
+ * names such as `constructor` are not found by inheritance.
+ */
+const transform3dNames: ReadonlySet<string> = new Set([
+  'x',
+  'y',
+  'skew',
+  'scale',
+  'scaleX',
+  'scaleY',
+  'scaleZ',
+  'scale3d',
+  'translate',
+  'skewX',
+  'skewY',
+  'translate3d',
+  'z',
+  'rotate',
+  'rotateX',
+  'rotateY',
+  'rotateZ'
+]);
 
 /** Rounding factor of translations. */
 const td = 10;
@@ -248,7 +251,7 @@ export const transform: TweenPlugin<TransformState> = {
     let ts = 0;
 
     for (const p in vals) {
-      if (!transform3dMap[p]) continue;
+      if (!transform3dNames.has(p)) continue;
 
       if (p === 'rotate') {
         transformString += isSVG

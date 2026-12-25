@@ -37,15 +37,59 @@ const load = async (name: string): Promise<Plugin> =>
         )) as { default: Plugin }
       ).default;
 
+const attr = await load('attr');
+const css = await load('css');
 const transform = await load('transform');
 const typer = await load('typer');
 delete globals.window;
+const Plugins: Record<string, unknown> = skip
+  ? {}
+  : ((await import(core)) as { Plugins: Record<string, unknown> }).Plugins;
+
 /** A plug-in hook called with any state and arguments. */
 type Hook = (this: object, ...args: unknown[]) => unknown;
 
 /** Calls a hook the way the core does. */
 const call = (hook: unknown, state: object, ...args: unknown[]): unknown =>
   (hook as Hook).apply(state, args);
+
+/** Writes `attrs` to an element of the given name; returns the names written. */
+const written = (attrs: object, localName = 'a'): string[] => {
+  const names: string[] = [];
+  const node = { localName, setAttribute: (n: string) => names.push(n) };
+  call(attr.update, { node }, attrs);
+  return names;
+};
+
+await test('css and attr skip only registered plug-in names', { skip }, () => {
+  Plugins.marker = {};
+  try {
+    const style: Record<string, unknown> = {};
+    const obj = JSON.parse(
+      '{"marker":1,"toString":2,"x":3,"__proto__":{"a":1},"constructor":4,"prototype":5}'
+    ) as object;
+    call(css.update, { obj, style });
+    assert.deepEqual(Object.keys(style), ['toString']);
+    assert.equal(Object.getPrototypeOf(style), Object.prototype);
+    assert.deepEqual(written({ marker: 1, toString: 2 }), ['toString']);
+  } finally {
+    delete Plugins.marker;
+  }
+});
+
+await test('transform ignores inherited names and separates functions', { skip }, () => {
+  const style: Record<string, unknown> = {};
+  const vals = { constructor: 1, toString: 2, z: 3, rotate: 4 };
+  call(transform.update, {
+    node: { style },
+    vals,
+    is3D: true,
+    isSVG: false,
+    pxSuffix: 'px',
+    degSuffix: 'deg'
+  });
+  assert.equal(style.transform, 'translate3d(0px,0px,3px) rotate(4deg) ');
+});
 
 await test('transform measures a numeric y origin from the top', { skip }, () => {
   const state: Record<string, unknown> = {

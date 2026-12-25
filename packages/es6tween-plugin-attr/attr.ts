@@ -18,26 +18,29 @@ export interface AttrState {
   _valuesStart: TweenRecord;
 }
 
-/** Properties handled by the transform plugins; never written as attributes. */
-const transform3dMap: Record<string, true> = {
-  skew: true,
-  scale: true,
-  scaleX: true,
-  scaleY: true,
-  scaleZ: true,
-  scale3d: true,
-  translate: true,
-  skewX: true,
-  skewY: true,
-  translate3d: true,
-  z: true,
-  rotate: true,
-  rotateX: true,
-  rotateY: true,
-  rotateZ: true,
-  scrollTop: true,
-  scrollLeft: true
-};
+/**
+ * Properties handled by the transform plugins; never written as attributes.
+ * A `Set`, so that names such as `constructor` are not found by inheritance.
+ */
+const transform3dNames: ReadonlySet<string> = new Set([
+  'skew',
+  'scale',
+  'scaleX',
+  'scaleY',
+  'scaleZ',
+  'scale3d',
+  'translate',
+  'skewX',
+  'skewY',
+  'translate3d',
+  'z',
+  'rotate',
+  'rotateX',
+  'rotateY',
+  'rotateZ',
+  'scrollTop',
+  'scrollLeft'
+]);
 
 /**
  * Tweens element attributes listed under the `attr` property. Start values
@@ -68,6 +71,10 @@ export const attr: TweenPlugin<AttrState, AttrValues> = {
       const read: AttrValues = {};
       this._valuesStart[property] = read;
       for (const p in end) {
+        // Writing `__proto__` would replace the prototype of `read`
+        if (p === '__proto__') {
+          continue;
+        }
         read[p] = this.node.getAttribute(p);
       }
     }
@@ -79,7 +86,11 @@ export const attr: TweenPlugin<AttrState, AttrValues> = {
    */
   update(attrs: AttrValues): void {
     for (const p in attrs) {
-      if (Plugins[p] || transform3dMap[p]) {
+      // `Plugins[p]` alone would also find members of `Object.prototype`
+      if (
+        (Plugins[p] && Object.hasOwn(Plugins, p)) ||
+        transform3dNames.has(p)
+      ) {
         continue;
       }
       this.node.setAttribute(p, String(attrs[p]));

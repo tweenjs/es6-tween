@@ -23,28 +23,35 @@ export interface CssState {
   obj: Record<string, unknown>;
 }
 
-/** Properties handled by the transform plugins; never written as styles. */
-const transform3dMap: Record<string, true> = {
-  x: true,
-  y: true,
-  skew: true,
-  scale: true,
-  scaleX: true,
-  scaleY: true,
-  scaleZ: true,
-  scale3d: true,
-  translate: true,
-  skewX: true,
-  skewY: true,
-  translate3d: true,
-  z: true,
-  rotate: true,
-  rotateX: true,
-  rotateY: true,
-  rotateZ: true,
-  scrollTop: true,
-  scrollLeft: true
-};
+/**
+ * Never written as styles: the properties of the transform plugins, and the
+ * names through which a keyed write would reach the prototype of the style.
+ * A `Set`, so that nothing is found by inheritance.
+ */
+const skippedNames: ReadonlySet<string> = new Set([
+  'x',
+  'y',
+  'skew',
+  'scale',
+  'scaleX',
+  'scaleY',
+  'scaleZ',
+  'scale3d',
+  'translate',
+  'skewX',
+  'skewY',
+  'translate3d',
+  'z',
+  'rotate',
+  'rotateX',
+  'rotateY',
+  'rotateZ',
+  'scrollTop',
+  'scrollLeft',
+  '__proto__',
+  'constructor',
+  'prototype'
+]);
 
 /**
  * Writes every tweened property of the object to the element's style.
@@ -78,7 +85,13 @@ export const css: TweenPlugin<CssState> = {
     const render = this.obj;
     const style: StyleBag = this.style as CSSStyleDeclaration & StyleBag;
     for (const prop in render) {
-      if (Plugins[prop] || transform3dMap[prop]) continue;
+      // `Plugins[prop]` alone would also find members of `Object.prototype`
+      if (
+        (Plugins[prop] && Object.hasOwn(Plugins, prop)) ||
+        skippedNames.has(prop)
+      ) {
+        continue;
+      }
       style[prop] = render[prop];
     }
   }
