@@ -390,7 +390,6 @@ await test('Render: a mutated default order is honoured', { skip }, () => {
 
 await test('Render: SVG nodes get attributes without units', { skip }, () => {
   const node = new StubSVG();
-  // Quirk: the missing unit is `0`, appended as text, so `y: 5` becomes `50`
   assert.deepEqual(
     render(
       [
@@ -404,9 +403,24 @@ await test('Render: SVG nodes get attributes without units', { skip }, () => {
     ),
     [
       '@r=3',
-      '@transform=translate(160,30) translate(2.50,50) rotate(45) translate(-160,-30) '
+      '@transform=translate(160,30) translate(2.5,5) rotate(45) translate(-160,-30) '
     ]
   );
+});
+
+await test('Render: SVG translations keep their size', { skip }, () => {
+  for (const [x, text] of [
+    [5, '5'],
+    [-300, '-300'],
+    [0, '0'],
+    [0.5, '0.5'],
+    ['7', '7']
+  ]) {
+    assert.deepEqual(
+      render([['x', x]], { transformOrigin: '0% 0%' }, new StubSVG()),
+      [`@transform=translate(10,20) translate(${text},0) translate(-10,-20) `]
+    );
+  }
 });
 
 await test('Render: clearProps applies to the last frame', { skip }, () => {
