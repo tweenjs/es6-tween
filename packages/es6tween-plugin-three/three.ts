@@ -96,7 +96,7 @@ const has = (source: EngineProps | null | undefined, prop: string): boolean =>
  * import { Tween } from 'es6-tween';
  * import 'es6tween-plugin-three';
  *
- * new Tween(mesh, { three: {} })
+ * new Tween(mesh)
  *   .to({ three: { position: { x: 10, y: 5, z: 0 }, scale: { x: 2, y: 2, z: 2 } } }, 1000)
  *   .start();
  * ```
@@ -268,7 +268,15 @@ export const engine: TweenPlugin<EngineState, EngineProps> = {
     _addSupport('rotation', !is3DEngine);
 
     this.target = target;
-    this.loop = !_noLoopCall;
+    let loop = !_noLoopCall;
+    // The interpolator writes straight into vectors it shares with the target.
+    // Plain numbers, and vectors of its own, must be copied over
+    for (const p in _startObject) {
+      if (typeof target[p] === 'number' || _startObject[p] !== target[p]) {
+        loop = true;
+      }
+    }
+    this.loop = loop;
     this._tweenObject = Interpolator(_startObject, _mainObject);
     this.startObject = _startObject;
   },
@@ -287,8 +295,9 @@ export const engine: TweenPlugin<EngineState, EngineProps> = {
     value: number
   ): void {
     const loop = this.loop;
-    this._tweenObject(value);
-    const call = this.startObject;
+    // The interpolator writes into its own copy of the start values: vectors
+    // are shared with `startObject`, plain numbers are only in the result
+    const call = this._tweenObject(value);
     if (loop) {
       const target = this.target;
       for (const p in call) {
@@ -296,8 +305,18 @@ export const engine: TweenPlugin<EngineState, EngineProps> = {
         const targ = target[p];
         if (typeof callVal === 'object' && typeof targ === 'object') {
           for (const p2 in callVal) {
-            targ[p2] = callVal[p2];
+            // Component names come from user data: never reach a prototype
+            if (
+              p2 !== '__proto__' &&
+              p2 !== 'constructor' &&
+              p2 !== 'prototype'
+            ) {
+              targ[p2] = callVal[p2];
+            }
           }
+        } else if (typeof callVal === 'number' && typeof targ === 'number') {
+          // Plain numbers, such as `rotation` in pixi
+          target[p] = callVal;
         }
       }
     }
