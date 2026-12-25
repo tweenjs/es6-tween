@@ -10,8 +10,8 @@ import { Plugins, Selector, type TweenPlugin } from 'es6-tween';
 export type ScrollFastProperty = 'scrollX' | 'scrollY';
 
 /**
- * Scroll position: pixels, an element to scroll to, or a CSS selector of
- * such an element.
+ * Scroll position: pixels, an element to scroll to, a CSS selector of such an
+ * element, or an amount relative to the start position (`'+=100'`).
  */
 export type ScrollFastValue = number | string | Element | null | undefined;
 
@@ -64,18 +64,39 @@ if (isBrowser) {
 }
 
 /**
+ * @param v - Scroll value
+ * @returns `true` for a relative amount such as `'+=100'` or `'-=10'`
+ */
+const isRelative = (v: ScrollFastValue): v is string => {
+  if (typeof v !== 'string' || v.charCodeAt(1) !== 61) {
+    return false;
+  }
+  const sign = v.charCodeAt(0);
+  // 43 is `+`, 45 is `-`, 61 is `=`
+  return sign === 43 || sign === 45;
+};
+
+/**
  * Resolves a scroll value to pixels.
  *
- * @param v - Pixels, element or selector
+ * @param v - Pixels, relative amount, element or selector
  * @param p - Scroll axis
  * @param n - Translated element; positions of elements are relative to it
+ * @param base - Position a relative amount is added to
  * @returns Position in pixels
  */
 const getOffset = function (
   v: ScrollFastValue,
   p: ScrollFastProperty,
-  n: Element
+  n: Element,
+  base: number
 ): number {
+  if (isRelative(v)) {
+    // The same reading as the core's: the sign, then what follows `=`
+    const amount = parseFloat(v.charAt(0) + v.slice(2));
+    // An amount that is no number moves nothing
+    return Number.isNaN(amount) ? base : base + amount;
+  }
   const side = p === 'scrollX' ? 'left' : 'top';
   const target: unknown = typeof v === 'string' ? Selector(v) : v;
   if (target !== undefined && target !== null) {
@@ -113,8 +134,10 @@ export const scrollFast: TweenPlugin<ScrollFastState, ScrollFastValue> = {
   init(start: ScrollFastValue, end: ScrollFastValue, prop: string): void {
     const node = this.node;
     const axis = prop as ScrollFastProperty;
-    const from = getOffset(start, axis, node);
-    const distance = getOffset(end, axis, node) - from;
+    // A relative start counts from "not scrolled", a relative target from the
+    // start
+    const from = getOffset(start, axis, node, 0);
+    const distance = getOffset(end, axis, node, from) - from;
     if (axis === 'scrollX') {
       this.sfvX = from;
       this.efvX = distance;

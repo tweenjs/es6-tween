@@ -337,3 +337,22 @@ await test('an empty keyframe needs no object to tween', { skip }, () => {
   Object.assign(tween, { object: undefined });
   assert.doesNotThrow(() => tween.start(0).update(50));
 });
+
+await test('scroll and scrollfast take relative values', { skip }, () => {
+  const node = new StubElement();
+  node.scrollTop = 40;
+  node.scrollLeft = 30;
+  const tween = new Tween(node, { scrollTop: 40, scrollLeft: 30 })
+    .to({ scrollTop: '+=100', scrollLeft: '-=10' }, 100)
+    .start(0);
+  tween.update(50);
+  assert.deepEqual([node.scrollTop, node.scrollLeft], [90, 25]);
+  tween.update(100);
+  assert.deepEqual([node.scrollTop, node.scrollLeft], [140, 20]);
+  const moved = new StubElement();
+  new Tween(moved, { scrollY: 10 })
+    .to({ scrollY: '+=100' }, 100)
+    .start(0)
+    .update(50);
+  assert.equal(moved.style.transform, 'translate3d(0px,-60px,0px)');
+});

@@ -9,8 +9,8 @@ import { Plugins, Selector, type TweenPlugin } from 'es6-tween';
 export type ScrollProperty = 'scrollTop' | 'scrollLeft';
 
 /**
- * Scroll position: pixels, an element to scroll to, or a CSS selector of
- * such an element.
+ * Scroll position: pixels, an element to scroll to, a CSS selector of such an
+ * element, or an amount relative to the start position (`'+=100'`).
  */
 export type ScrollValue = number | string | Element | null | undefined;
 
@@ -29,18 +29,39 @@ export interface ScrollState {
 }
 
 /**
+ * @param v - Scroll value
+ * @returns `true` for a relative amount such as `'+=100'` or `'-=10'`
+ */
+const isRelative = (v: ScrollValue): v is string => {
+  if (typeof v !== 'string' || v.charCodeAt(1) !== 61) {
+    return false;
+  }
+  const sign = v.charCodeAt(0);
+  // 43 is `+`, 45 is `-`, 61 is `=`
+  return sign === 43 || sign === 45;
+};
+
+/**
  * Resolves a scroll value to pixels.
  *
- * @param v - Pixels, element or selector
+ * @param v - Pixels, relative amount, element or selector
  * @param p - Scroll axis
  * @param n - Scrollable element; its current position is the fallback
+ * @param base - Position a relative amount is added to
  * @returns Position in pixels
  */
 const getOffset = function (
   v: ScrollValue,
   p: ScrollProperty,
-  n: Element
+  n: Element,
+  base: number
 ): number {
+  if (isRelative(v)) {
+    // The same reading as the core's: the sign, then what follows `=`
+    const amount = parseFloat(v.charAt(0) + v.slice(2));
+    // An amount that is no number moves nothing
+    return Number.isNaN(amount) ? base : base + amount;
+  }
   const target: unknown = typeof v === 'string' ? Selector(v) : v;
   if (target !== undefined && target !== null) {
     if (target instanceof Element) {
@@ -90,8 +111,10 @@ export const scroll: TweenPlugin<ScrollState, ScrollValue> = {
   init(start: ScrollValue, end: ScrollValue, prop: string): void {
     const node = this.node;
     const axis = prop as ScrollProperty;
-    const from = getOffset(start, axis, node);
-    const distance = getOffset(end, axis, node) - from;
+    // A relative start counts from where the element is, a relative target
+    // from the start
+    const from = getOffset(start, axis, node, node[axis]);
+    const distance = getOffset(end, axis, node, from) - from;
     // The two axes of one tween must not share their numbers
     if (axis === 'scrollLeft') {
       this.svLeft = from;
