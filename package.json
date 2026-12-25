@@ -14,7 +14,7 @@
   "scripts": {
     "build": "bun run scripts/build.ts",
     "typecheck": "tsc -p .",
-    "test": "bun run build && node --test packages/es6-tween/test.ts test/bundles.test.ts",
+    "test": "bun run build && node --test packages/es6-tween/test.ts test/*.test.ts",
     "lint": "smartlint",
     "semantic-release": "lerna exec --concurrency 1 -- semantic-release -e semantic-release-monorepo"
   },
