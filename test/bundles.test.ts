@@ -128,6 +128,17 @@ await test('Every package is published from a clean build', () => {
   }
 });
 
+await test('Examples load no script from another server', () => {
+  const examples = path.join(import.meta.dirname, '../examples');
+  for (const file of readdirSync(examples)) {
+    assert.doesNotMatch(
+      readFileSync(path.join(examples, file), 'utf8'),
+      /<script[^>]*\ssrc=["'](?:https?:)?\/\//i,
+      file
+    );
+  }
+});
+
 await test('ES modules of the core load in Node.js', { skip }, async () => {
   const dist = path.join(packages, 'es6-tween/dist/index.js');
   const { Tween, update, Easing } = (await import(
