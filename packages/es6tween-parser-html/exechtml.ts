@@ -222,13 +222,15 @@ const parseOptions = function (opts: RawOptions): TweenOptions {
 };
 
 /**
- * Tells whether a target is a list of nodes.
+ * Tells whether a target is a list of nodes. `<form>` and `<select>` have a
+ * `length` too, but they are nodes and are animated themselves.
  *
  * @param target - Node or list of nodes
  * @returns `true` for lists
  */
 const isList = (target: Target): target is SelectorList =>
-  (target as Partial<SelectorList>).length !== undefined;
+  (target as Partial<SelectorList>).length !== undefined &&
+  (target as { nodeType?: unknown }).nodeType === undefined;
 
 /**
  * Creates the tween of every target and starts it: at once, or when the
