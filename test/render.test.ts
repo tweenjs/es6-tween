@@ -538,10 +538,37 @@ await test('Render: numeric perspectives get a unit', { skip }, () => {
 await test('Render: names of Object.prototype members', { skip }, () => {
   const names = ['toString', 'constructor', '__proto__', 'hasOwnProperty'];
   for (const name of names) {
-    // Quirk: taken for a plug-in, so never written
+    // Not styles: writing them could only damage the style object
     assert.deepEqual(render([[name, 1.5]]), [], name);
+    assert.deepEqual(render([[name, { polluted: true }]]), [], name);
+    // Inherited by every object, so found when a custom order lists them
+    assert.deepEqual(
+      render([['x', 1]], { transformOrder: [name] }),
+      ['transform=translate3d(1px,0px,0px) '],
+      name
+    );
   }
+  // Not rounded like `left` either
+  const host = prepare([['valueOf', 1.5]]);
+  loaded!.renderer.update.call(host, host.object, 0.5);
+  assert.equal(Object.getOwnPropertyDescriptor(host.object, 'valueOf')?.value, 1.5);
   assert.deepEqual(render([['prototype', 1.5]]), ['prototype=1.5']);
+});
+
+await test('Render: inherited plug-ins do not count', { skip }, () => {
+  const { Plugins } = loaded!.core;
+  const proto: unknown = Object.getPrototypeOf(Plugins);
+  try {
+    // With and without a prototype, whatever the core gives the table
+    for (const next of [{ opacity: {} }, null]) {
+      Object.setPrototypeOf(Plugins, next);
+      assert.deepEqual(render([['opacity', 1]]), ['opacity=1']);
+      assert.deepEqual(render([['__proto__', { polluted: true }]]), []);
+      assert.deepEqual(render([['toString', 'x']]), []);
+    }
+  } finally {
+    Object.setPrototypeOf(Plugins, proto as object | null);
+  }
 });
 
 await test('Render: names beyond any cache limit', { skip }, () => {

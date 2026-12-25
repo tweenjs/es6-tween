@@ -211,12 +211,7 @@ const isSVGElement = function (node: Element): node is SVGElement {
 const IS3D = !!s && _prefix('perspective') in s;
 
 // Performance Optimization
-const GlobalRoundProps: Record<string, true> = {
-  left: true,
-  top: true,
-  right: true,
-  bottom: true
-};
+const GlobalRoundProps = ['left', 'top', 'right', 'bottom'];
 
 const TransformProps: Record<string, true> = {
   x: true,
@@ -279,12 +274,31 @@ const ScrollProperty: Record<string, true> = {
   scrollLeft: true
 };
 
-const StaticProperty: Record<string, true> = {
-  display: true,
-  visibility: true,
-  cssFloat: true,
-  backfaceVisibility: true,
-  transformStyle: true
+const StaticProperty = [
+  'display',
+  'visibility',
+  'cssFloat',
+  'backfaceVisibility',
+  'transformStyle'
+];
+
+/**
+ * Names every object inherits. None is a style, an attribute or a transform
+ * function, and writing one could replace the prototype of a style.
+ */
+const ObjectMembers: ReadonlySet<string> = new Set(
+  Object.getOwnPropertyNames(Object.prototype)
+);
+
+/**
+ * Tells whether a plug-in of its own takes care of a property.
+ *
+ * @param p - Property name
+ * @returns `true` for registered plug-ins, `false` for inherited members
+ */
+const hasPlugin = function (p: string): boolean {
+  // The plain lookup first: most properties have no plug-in
+  return !!Plugins[p] && Object.prototype.hasOwnProperty.call(Plugins, p);
 };
 
 /** What `update()` does with a property that is not a plugin. */
@@ -321,11 +335,12 @@ const table = function <V>(entries: [string, V][]): Record<string, V> {
 /**
  * Kind of every property `update()` does not write as a plain style, so one
  * lookup replaces the chain `TransformProps`, `ExceptedProperty`,
- * `FilterProps`, `ScrollProperty`, `AttrProperty`. Prototype-less: inherited
- * names never reach it, they are caught by `Plugins` (a plain object) first.
+ * `FilterProps`, `ScrollProperty`, `AttrProperty`. Members of
+ * `Object.prototype` are listed as skipped, so they are never written.
  */
 const PropKinds: Record<string, PropKind> = table<PropKind>(
   ([] as [string, PropKind][]).concat(
+    Array.from(ObjectMembers, (k): [string, PropKind] => [k, KIND_SKIP]),
     Object.keys(TransformProps).map((k): [string, PropKind] => [k, KIND_SKIP]),
     Object.keys(ExceptedProperty).map((k): [string, PropKind] => [
       k,
@@ -387,6 +402,8 @@ const DESC_KIND_SHIFT = 2;
 const DESC_KIND = 7;
 /** Descriptor bit: the name starts with `--` (custom property). */
 const DESC_CUSTOM = 32;
+/** Descriptor bit: rounded to an integer. */
+const DESC_INTEGER = 64;
 /** Rounding factor by factor code (`0`: not rounded). */
 const DESC_FACTORS: readonly number[] = [0, 10, 100, 1000];
 
@@ -401,7 +418,8 @@ const describeKnownProp = function (p: string): number {
   const kind = PropKinds[p];
   return (
     (factor === undefined ? 0 : DESC_FACTORS.indexOf(factor)) |
-    ((kind === undefined ? 0 : kind) << DESC_KIND_SHIFT)
+    ((kind === undefined ? 0 : kind) << DESC_KIND_SHIFT) |
+    (GlobalRoundProps.includes(p) ? DESC_INTEGER : 0)
   );
 };
 
@@ -412,7 +430,7 @@ const describeKnownProp = function (p: string): number {
  */
 const knownProps: ReadonlyMap<string, number> = new Map(
   Object.keys(PropKinds)
-    .concat(Object.keys(RoundFactors))
+    .concat(Object.keys(RoundFactors), GlobalRoundProps)
     .map((p): [string, number] => [p, describeKnownProp(p)])
 );
 
@@ -762,7 +780,7 @@ const CSSPlugin: CSSRenderer = {
         }
       }
     }
-    for (const prop in StaticProperty) {
+    for (const prop of StaticProperty) {
       if (!(prop in node.style)) {
         continue;
       }
@@ -830,8 +848,8 @@ const CSSPlugin: CSSRenderer = {
       if (typeof value === 'number') {
         let n: number = value;
         if (
-          (roundProps && roundProps.indexOf(p) !== -1) ||
-          GlobalRoundProps[p]
+          (desc & DESC_INTEGER) !== 0 ||
+          (roundProps && roundProps.indexOf(p) !== -1)
         ) {
           n = truncate(n, 1);
         }
@@ -843,7 +861,7 @@ const CSSPlugin: CSSRenderer = {
           value = style[p] = n;
         }
       }
-      if (Plugins[p]) {
+      if (hasPlugin(p)) {
         continue;
       }
       const kind = (desc >> DESC_KIND_SHIFT) & DESC_KIND;
@@ -908,7 +926,7 @@ const CSSPlugin: CSSRenderer = {
     } else {
       for (let i = 0; i < orderLen; i++) {
         const p = transformOrder[i] as string;
-        if (style[p] !== undefined) {
+        if (style[p] !== undefined && !ObjectMembers.has(p)) {
           if (p === 'x' || p === 'y' || p === 'z') {
             if (!translateSet) {
               transform += translatePart(
