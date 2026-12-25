@@ -1263,8 +1263,15 @@ class Tween<
       elapsed = this._reversed ? 1 - elapsed : elapsed;
     }
 
+    const { _onStartCallbackFired } = this;
+    // Before the fields below are read: preparing the values also decides
+    // which object is tweened, its end values and whether a renderer draws it.
+    if (!_onStartCallbackFired && !this._rendered) {
+      this.render();
+      this._rendered = true;
+    }
+
     const {
-      _onStartCallbackFired,
       _easingFunction,
       _interpolationFunction,
       _easingReverse,
@@ -1282,11 +1289,6 @@ class Tween<
     const _repeat = repeatReset ? 0 : this._repeat;
 
     if (!_onStartCallbackFired) {
-      if (!this._rendered) {
-        this.render();
-        this._rendered = true;
-      }
-
       this.emit(EVENT_START, object);
 
       this._onStartCallbackFired = true;

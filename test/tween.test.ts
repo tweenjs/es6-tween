@@ -3,7 +3,7 @@
  * Run with `node --test`; imports the TypeScript source, so no build is needed.
  */
 import assert from 'node:assert/strict';
-import { afterEach, describe, test } from 'node:test';
+import { afterEach, beforeEach, describe, test } from 'node:test';
 import {
   Interpolator,
   Tween,
@@ -172,5 +172,47 @@ describe('preparation of values', () => {
     assert.equal(object['n'], 3);
     assert.equal(object['s'], '3px');
     assert.equal(object['same'], 3);
+  });
+});
+
+describe('the first update', () => {
+  const draws: Array<[unknown, number]> = [];
+  beforeEach(() => {
+    draws.length = 0;
+    Tween.Renderer = {
+      init() {},
+      update(object, elapsed) {
+        draws.push([{ ...object }, elapsed]);
+      }
+    };
+  });
+  afterEach(() => {
+    Tween.Renderer = undefined;
+  });
+
+  test('draws, also when it is the only one', () => {
+    const tween = new Tween({ nodeType: 1 }, { x: 0 }).to({ x: 10 }, 10);
+    tween.start(0).update(5);
+    tween.update(10);
+    assert.deepEqual(draws, [[{ x: 5 }, 0.5], [{ x: 10 }, 1]]);
+    draws.length = 0;
+    new Tween({ nodeType: 1 }, { x: 0 }).to({ x: 10 }, 0).start(0).update(0);
+    assert.deepEqual(draws, [[{ x: 10 }, 1]]);
+  });
+
+  test('does not draw before the delay is over', () => {
+    const tween = new Tween({ nodeType: 1 }, { x: 0 }).to({ x: 10 }, 10);
+    tween.delay(100).start(0).update(50);
+    assert.deepEqual(draws, []);
+  });
+
+  test('uses the start values read from the node', () => {
+    const tween = new Tween({ nodeType: 1 });
+    tween.InitialValues = () => ({ x: 2 });
+    const started: unknown[] = [];
+    tween.on('start', (object) => started.push({ ...object }));
+    tween.to({ x: 4 }, 10).start(0).update(5);
+    assert.deepEqual(started, [{ x: 2 }]);
+    assert.deepEqual(draws, [[{ x: 3 }, 0.5]]);
   });
 });
