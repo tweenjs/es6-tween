@@ -308,10 +308,15 @@ export function createUi(tween: ControllableTween, container: Element): void {
   // Duration Change
   const onDurationChange = function (): void {
     tween.duration(+duration.value);
+    seek.setAttribute(
+      'max',
+      String(seekRange(tween._duration, tween._repeat))
+    );
   };
   duration.addEventListener('input', onDurationChange);
   duration.addEventListener('change', onDurationChange);
-  const _easingList: Record<string, EasingFunction> = {};
+  // Without a prototype: a selected value such as `toString` finds nothing
+  const _easingList = Object.create(null) as Record<string, EasingFunction>;
   const families: Record<string, Record<string, EasingEntry>> =
     Easing as unknown as Record<string, Record<string, EasingEntry>>;
   for (const family in families) {
@@ -347,15 +352,19 @@ export function createUi(tween: ControllableTween, container: Element): void {
   repeat.addEventListener('change', function () {
     const r = repeat.value;
     const _isFinite = r !== 'Infinity';
-    const num = _isFinite ? parseInt(r) : 1;
+    const num = _isFinite ? parseInt(r) : Infinity;
+    // Text without a number would set `NaN` repeats: keep the current count
+    if (Number.isNaN(num)) {
+      repeat.value = String(tween._repeat);
+      return;
+    }
     if (_isFinite) {
       seek.removeAttribute('disabled');
-      seek.setAttribute('max', String(tween._duration * (num + 1)));
     } else {
       seek.setAttribute('disabled', 'true');
-      seek.setAttribute('max', String(tween._duration));
     }
-    tween.repeat(!_isFinite ? Infinity : num);
+    seek.setAttribute('max', String(seekRange(tween._duration, num)));
+    tween.repeat(num);
   });
   reverse.addEventListener('change', function () {
     tween.reverse?.(reverse.checked);
