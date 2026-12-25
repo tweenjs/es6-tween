@@ -270,6 +270,23 @@ const easingOf = (map: EasingInput | null, property: string): EasingFunction => 
   return easing as EasingFunction;
 };
 
+/** A plugin has been found: {@link hasPlugins} need not look again. */
+let pluginsSeen = false;
+
+/**
+ * Tells whether any plugin is registered. Asking once saves asking for every
+ * property.
+ *
+ * @returns `false` when no property can have a plugin
+ */
+const hasPlugins = (): boolean => {
+  for (const _name in Plugins) {
+    pluginsSeen = true;
+    return true;
+  }
+  return false;
+};
+
 /** A node that is certainly a node: it carries a `nodeType`. */
 interface DomNode extends TweenNode {
   nodeType: number;
@@ -1451,9 +1468,14 @@ class Tween<
       const objectBag = bag(asContainer(object));
       const startBag = bag(_valuesStart);
       const endBag = bag(_valuesEnd);
+      // Until the second property it costs less to look for its plugin only
+      let mayHavePlugins = true;
       for (const property in endBag) {
         const start = startBag[property];
-        const plugin = Plugins[property];
+        if (propCount === 1 && !pluginsSeen) {
+          mayHavePlugins = hasPlugins();
+        }
+        const plugin = mayHavePlugins ? Plugins[property] : undefined;
         if (
           (start === undefined || start === null) &&
           !(plugin && plugin.update)
