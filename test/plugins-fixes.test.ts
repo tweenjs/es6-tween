@@ -357,6 +357,24 @@ await test('scroll and scrollfast take relative values', { skip }, () => {
   assert.equal(moved.style.transform, 'translate3d(0px,-60px,0px)');
 });
 
+await test('scrollfast writes the style once per frame', { skip }, () => {
+  const node = new StubElement();
+  const written: unknown[] = [];
+  node.style = {
+    set transform(value: string) {
+      written.push(value);
+    }
+  };
+  const tween = new Tween(node, { scrollY: 0, scrollX: 0 })
+    .to({ scrollY: 100, scrollX: 10 }, 100)
+    .start(0);
+  tween.update(50);
+  assert.deepEqual(written, ['translate3d(-5px,-50px,0px)']);
+  // New end values in another order: no axis is left a frame behind
+  tween.to({ scrollX: 10, scrollY: 100 }, 100).update(100);
+  assert.equal(written.at(-1), 'translate3d(-10px,-100px,0px)');
+});
+
 await test('three takes null vectors and missing values', { skip }, () => {
   const mesh = { position: null, rotation: { x: 0 } };
   new Tween(mesh)

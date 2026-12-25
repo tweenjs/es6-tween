@@ -31,6 +31,10 @@ export interface ScrollFastState {
   atX?: number;
   /** Current `scrollY` position */
   atY?: number;
+  /** Axis that the core updates last */
+  lastAxis?: ScrollFastProperty;
+  /** End values for which `lastAxis` holds */
+  lastEnd?: unknown;
 }
 
 /**
@@ -147,6 +151,12 @@ export const scrollFast: TweenPlugin<ScrollFastState, ScrollFastValue> = {
       this.efv = distance;
       this.atY = from;
     }
+    // With both axes, the core updates them in the order they were initialised
+    // in. A tween of one axis needs none of this
+    if (this.atX !== undefined && this.atY !== undefined) {
+      this.lastAxis = axis;
+      this.lastEnd = this._valuesEnd;
+    }
   },
   /**
    * Translates the node by the current position of both axes.
@@ -170,6 +180,16 @@ export const scrollFast: TweenPlugin<ScrollFastState, ScrollFastValue> = {
       this.atX = (this.sfvX as number) + (this.efvX as number) * value;
     } else {
       this.atY = this.sfv + this.efv * value;
+    }
+    // One write per frame: with two axes the last one does it. After `to`
+    // has replaced the end values the order is unknown, so both write
+    const { lastAxis } = this;
+    if (
+      prop !== lastAxis &&
+      lastAxis !== undefined &&
+      this.lastEnd === this._valuesEnd
+    ) {
+      return;
     }
     // An axis that is not tweened stays at 0
     const x = -(this.atX || 0);
