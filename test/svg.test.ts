@@ -194,15 +194,57 @@ await test('morph drops arcs from the outline', { skip }, () => {
   assert.deepEqual(frame(0.5), ['path d=M0,0']);
 });
 
-await test('morph throws on every frame on unequal outlines', { skip }, () => {
-  // Known bug: `autoFix` adds a point when it rotates an open outline
+/**
+ * Points of a path of `M`, `L` and `C` commands, control points left out.
+ *
+ * @param d - Path data
+ * @returns End point of every command
+ */
+const ends = (d: string): string[] =>
+  [...d.matchAll(/[MLC][^MLC]*/g)].map(([part]) =>
+    part.slice(1).split(',').slice(-2).join()
+  );
+
+await test('morph draws outlines that autoFix leaves unequal', { skip }, () => {
+  // `autoFix` adds a point when it turns an open outline; every frame used
+  // to throw "Cannot destructure property 'x'"
   const frame = tween(
     'morph',
     new SVGPathElement('path'),
     'M0,0L90,90',
     'M0,0L50,90L90,10Z'
   );
-  assert.throws(() => frame(0.5), { name: 'TypeError' });
+  const [first] = frame(0) as [string];
+  const [last] = frame(1) as [string];
+  assert.doesNotMatch(first + last, /NaN|undefined/);
+  // The start keeps its own direction, the end is the triangle
+  assert.equal(ends(first)[0], '0,0');
+  assert.equal(ends(first).at(-1), '90,90');
+  assert.deepEqual(ends(last), ['0,0', '50,90', '90,10', '0,0']);
+});
+
+await test('morph matches circles and stars', { skip }, () => {
+  const circle = new SVGElement('circle', { cx: '50', cy: '50', r: '40' });
+  const star =
+    'M50,5L61,38L95,38L67,58L78,92L50,72L22,92L33,58L5,38L39,38L50,5';
+  const frame = tween('morph', new SVGPathElement('path'), circle, star);
+  for (const v of [0, 0.5, 1]) {
+    const [d] = frame(v) as [string];
+    assert.doesNotMatch(d, /NaN|undefined/);
+    assert.ok(ends(d).length >= 11);
+  }
+});
+
+await test('morph returns for an arc that ends where it starts', { skip }, () => {
+  // `cubify` of points.js never returns for such an arc; an outline that has
+  // to be evened out gets a straight line instead
+  const frame = tween(
+    'morph',
+    new SVGPathElement('path'),
+    'M0,0A5,5 0 0 1 0,0L90,90',
+    'M80,80L10,5L0,0'
+  );
+  assert.doesNotMatch((frame(0.5) as [string])[0], /NaN|undefined/);
 });
 
 await test('draw writes the dash offset and array', { skip }, () => {

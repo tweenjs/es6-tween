@@ -1,3 +1,12 @@
+import {
+  add,
+  autoCurvePoint,
+  autoIndex,
+  autoNormalise,
+  autoReverse,
+  cubify,
+  type AutoFixParam
+} from 'points.js';
 import type { Point, ShapeType } from 'svg-points';
 
 /** Presentation values read from a node: numbers where numeric. */
@@ -212,3 +221,156 @@ export const areaPoints = (polygon: Point[]): number =>
     area += ((x1 + x) * (y1 - y)) / 2;
     return area;
   }, 0);
+
+/**
+ * Tells whether an outline ends where it starts.
+ *
+ * @param points - Points of the outline
+ * @returns `true` when the first and last points are the same
+ */
+const isClosed = (points: Point[]): boolean => {
+  const first = points[0];
+  const last = points[points.length - 1];
+  return !!first && !!last && first.x === last.x && first.y === last.y;
+};
+
+/**
+ * Splits an outline into its sub-paths, each starting at a `moveTo` point.
+ *
+ * @param points - Points of the outline
+ * @returns The sub-paths; points before the first `moveTo` form their own
+ */
+const splitSubPaths = (points: Point[]): Point[][] => {
+  const subPaths: Point[][] = [];
+  let current: Point[] | undefined;
+  for (const point of points) {
+    if (point.moveTo || !current) {
+      current = [];
+      subPaths.push(current);
+    }
+    current.push(point);
+  }
+  return subPaths;
+};
+
+/**
+ * Tells whether a length is ordinary: far from the overflow and underflow of
+ * the fourth powers that converting an arc to curves computes.
+ *
+ * @param length - Length to check
+ * @returns `false` for zero, very small, very large and `NaN`
+ */
+const isOrdinary = (length: number): boolean => {
+  const size = Math.abs(length);
+  return size > 1e-9 && size < 1e9;
+};
+
+/**
+ * Writes arcs that have no curve form as straight lines: `cubify` never
+ * returns when an arc has a radius of zero, ends where it starts, or has
+ * coordinates its formulas cannot handle.
+ *
+ * @param points - Points of the outline; changed in place
+ * @returns The outline
+ */
+const straightenBadArcs = (points: Point[]): Point[] => {
+  for (let i = 0; i < points.length; i++) {
+    const point = points[i] as Point;
+    const curve = point.curve;
+    const previous = points[i - 1];
+    if (
+      curve &&
+      curve.type === 'arc' &&
+      !(
+        previous &&
+        isOrdinary(curve.rx) &&
+        isOrdinary(curve.ry) &&
+        isOrdinary(Math.hypot(point.x - previous.x, point.y - previous.y)) &&
+        Number.isFinite(curve.xAxisRotation ?? 0)
+      )
+    ) {
+      delete point.curve;
+    }
+  }
+  return points;
+};
+
+/**
+ * Gives two outlines the same number of points, sub-path by sub-path, by
+ * splitting the longest segments of the shorter one along the segment.
+ * Both are converted to cubic curves first, and straight segments facing a
+ * curve are written as curves, so the drawn outlines do not change.
+ *
+ * @param from - Points of the start shape; changed in place
+ * @param to - Points of the end shape; changed in place
+ * @returns The matching `[from, to]` pair
+ */
+const matchOutlines = (from: Point[], to: Point[]): [Point[], Point[]] => {
+  let fromSubPaths = splitSubPaths(cubify(straightenBadArcs(from)));
+  let toSubPaths = splitSubPaths(cubify(straightenBadArcs(to)));
+  if (fromSubPaths.length !== toSubPaths.length) {
+    fromSubPaths = [fromSubPaths.flat()];
+    toSubPaths = [toSubPaths.flat()];
+  }
+  const fromResult: Point[] = [];
+  const toResult: Point[] = [];
+  for (let i = 0; i < fromSubPaths.length; i++) {
+    let fromSubPath = fromSubPaths[i] as Point[];
+    let toSubPath = toSubPaths[i] as Point[];
+    if (fromSubPath.length < toSubPath.length) {
+      fromSubPath = add(fromSubPath, toSubPath.length);
+    } else if (toSubPath.length < fromSubPath.length) {
+      toSubPath = add(toSubPath, fromSubPath.length);
+    }
+    autoCurvePoint(fromSubPath, toSubPath);
+    autoCurvePoint(toSubPath, fromSubPath);
+    // Not `push(...points)`: a long outline would overflow the stack
+    for (const point of fromSubPath) {
+      fromResult.push(point);
+    }
+    for (const point of toSubPath) {
+      toResult.push(point);
+    }
+  }
+  return [fromResult, toResult];
+};
+
+/**
+ * Makes two outlines compatible for point-to-point interpolation, like
+ * `autoFix` of `points.js`, for the shapes `autoFix` leaves with outlines
+ * of different lengths.
+ *
+ * `autoFix` turns each start sub-path to start at the point closest to the
+ * start of the end sub-path. Turning an open sub-path (a line, a polyline)
+ * adds a point and a closing segment to it, so the start outline gets one
+ * point more than the end outline, and a segment the shape does not have.
+ * Here open sub-paths are not turned. Converting arcs to curves can also
+ * leave one outline longer: the other one is then split to match.
+ *
+ * @param from - Points of the start shape; changed in place
+ * @param to - Points of the end shape; changed in place
+ * @param param - Options of `autoFix`; `map` and `bboxCenter` are set
+ * @returns The `[from, to]` pair, with as many points on both sides
+ * @example
+ * ```ts
+ * const [a, b] = fixOutlines(line, star, { closerBound: true });
+ * a.length === b.length; // true
+ * ```
+ */
+export const fixOutlines = (
+  from: Point[],
+  to: Point[],
+  param: AutoFixParam
+): [Point[], Point[]] => {
+  param.map = (fromSubPath, toSubPath) => {
+    fromSubPath = autoReverse(fromSubPath, toSubPath);
+    return isClosed(fromSubPath)
+      ? autoIndex(fromSubPath, toSubPath)
+      : fromSubPath;
+  };
+  if (param.bboxCenter === undefined) {
+    param.bboxCenter = true;
+  }
+  const [a, b] = autoNormalise(autoReverse(from, to), to, param);
+  return matchOutlines(a, b);
+};

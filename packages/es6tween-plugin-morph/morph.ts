@@ -18,6 +18,7 @@ import {
   type ShapeType
 } from 'svg-points';
 import {
+  fixOutlines,
   nodeFetch,
   type MainAttributes,
   type ShapeSource,
@@ -102,6 +103,24 @@ const isRings = (shape: Point[] | Ring[]): shape is Ring[] =>
   Array.isArray(shape[0]);
 
 /**
+ * Reads the points of a shape, with the options that change them applied.
+ *
+ * @param shape - Shape to read
+ * @param options - Options of the shape
+ * @returns The points
+ */
+const readPoints = (shape: ShapeType, options: MorphOptions): Point[] => {
+  let points = toPoints(shape);
+  if (options.moveIndex) {
+    points = moveIndex(points, options.moveIndex);
+  }
+  if (options.reverse) {
+    points = reverse(points);
+  }
+  return points;
+};
+
+/**
  * Morphs the outline of an SVG shape into another one. Shapes other than
  * `<path>` are replaced by a path when the tween starts.
  *
@@ -152,21 +171,21 @@ export const morph: TweenPlugin<MorphState, MorphValue> = {
         fixParam.closerBound = false;
       }
     }
-    let shapeId1 = toPoints(shape1);
-    let shapeId2 = toPoints(shape2);
-    if (startOptions.moveIndex) {
-      shapeId1 = moveIndex(shapeId1, startOptions.moveIndex);
+    let [a, b] = autoFix(
+      readPoints(shape1, startOptions),
+      readPoints(shape2, endOptions),
+      fixParam
+    );
+    // A start outline longer than the end one has points with nothing to
+    // interpolate to, and every frame would throw. `autoFix` changed the
+    // points: read them again
+    if (!isRings(a) && !isRings(b) && a.length > b.length) {
+      [a, b] = fixOutlines(
+        readPoints(shape1, startOptions),
+        readPoints(shape2, endOptions),
+        fixParam
+      );
     }
-    if (endOptions.moveIndex) {
-      shapeId2 = moveIndex(shapeId2, endOptions.moveIndex);
-    }
-    if (startOptions.reverse) {
-      shapeId1 = reverse(shapeId1);
-    }
-    if (endOptions.reverse) {
-      shapeId2 = reverse(shapeId2);
-    }
-    const [a, b] = autoFix(shapeId1, shapeId2, fixParam);
     // Rings are only produced for shapes made of several sub-paths
     this.__flubber =
       isRings(a) && isRings(b)
