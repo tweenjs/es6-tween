@@ -13,13 +13,13 @@ import { interpolateAll, type Ring } from 'flubber';
 import { autoFix, moveIndex, reverse, type AutoFixParam } from 'points.js';
 import {
   toPath as toD,
-  toPoints,
   type Point,
   type ShapeType
 } from 'svg-points';
 import {
   fixOutlines,
   nodeFetch,
+  safePoints,
   type MainAttributes,
   type ShapeSource,
   type StyleValues
@@ -110,7 +110,7 @@ const isRings = (shape: Point[] | Ring[]): shape is Ring[] =>
  * @returns The points
  */
 const readPoints = (shape: ShapeType, options: MorphOptions): Point[] => {
-  let points = toPoints(shape);
+  let points = safePoints(shape);
   if (options.moveIndex) {
     points = moveIndex(points, options.moveIndex);
   }

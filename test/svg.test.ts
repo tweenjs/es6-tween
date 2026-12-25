@@ -247,6 +247,30 @@ await test('morph returns for an arc that ends where it starts', { skip }, () =>
   assert.doesNotMatch((frame(0.5) as [string])[0], /NaN|undefined/);
 });
 
+await test('morph returns for shapes without a size', { skip }, () => {
+  // Each of these used to hang: `cubify` never gets past such an arc
+  const star = 'M50,5L61,38L95,38L67,58L78,92L50,5';
+  const shapes = [
+    new SVGElement('circle', { cx: '5', cy: '6', r: '0' }),
+    new SVGElement('ellipse', { cx: '5', cy: '6', rx: '0', ry: '9' }),
+    'M5,6A5,5 0 0 1 5,6',
+    'M5,6A1e200,5 0 0 1 9,6'
+  ];
+  for (const shape of shapes) {
+    for (const [from, to] of [
+      [shape, star],
+      [star, shape],
+      [{ shape, reverse: true }, star]
+    ]) {
+      const frame = tween('morph', new SVGPathElement('path'), from, to);
+      assert.doesNotMatch((frame(0.5) as [string])[0], /NaN|undefined/);
+    }
+  }
+  // A curve with a part missing is drawn as a line, not as `NaN`
+  const frame = tween('morph', new SVGPathElement('path'), 'M0,0Q x,5 9,9 1,1', square);
+  assert.doesNotMatch((frame(0) as [string])[0].split('L')[0] ?? '', /NaN/);
+});
+
 await test('draw writes the dash offset and array', { skip }, () => {
   const frame = tween(
     'draw',

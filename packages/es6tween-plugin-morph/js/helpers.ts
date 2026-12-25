@@ -7,7 +7,7 @@ import {
   cubify,
   type AutoFixParam
 } from 'points.js';
-import type { Point, ShapeType } from 'svg-points';
+import { toPoints, type Point, type ShapeType } from 'svg-points';
 
 /** Presentation values read from a node: numbers where numeric. */
 export type StyleValues = Record<string, string | number>;
@@ -254,44 +254,86 @@ const splitSubPaths = (points: Point[]): Point[][] => {
 };
 
 /**
- * Tells whether a length is ordinary: far from the overflow and underflow of
- * the fourth powers that converting an arc to curves computes.
+ * Largest size of an arc that is converted to curves, and the inverse of the
+ * smallest one. The conversion multiplies and divides up to twelve such
+ * lengths, so within these bounds nothing overflows or becomes `NaN`.
+ */
+const ARC_SIZE_LIMIT = 1e24;
+
+/**
+ * Tells whether the arc formulas can work with a length.
  *
  * @param length - Length to check
- * @returns `false` for zero, very small, very large and `NaN`
+ * @returns `false` for zero, `NaN`, and lengths beyond {@link ARC_SIZE_LIMIT}
  */
-const isOrdinary = (length: number): boolean => {
+const isUsableLength = (length: number): boolean => {
   const size = Math.abs(length);
-  return size > 1e-9 && size < 1e9;
+  return size > 1 / ARC_SIZE_LIMIT && size < ARC_SIZE_LIMIT;
 };
 
 /**
- * Writes arcs that have no curve form as straight lines: `cubify` never
- * returns when an arc has a radius of zero, ends where it starts, or has
- * coordinates its formulas cannot handle.
+ * Tells whether the libraries can work with a curve.
  *
- * @param points - Points of the outline; changed in place
- * @returns The outline
+ * @param curve - Curve to check
+ * @param previous - Point the curve starts at
+ * @param point - Point the curve ends at
+ * @returns `false` when it has no curve form or a part is not a number
  */
-const straightenBadArcs = (points: Point[]): Point[] => {
-  for (let i = 0; i < points.length; i++) {
-    const point = points[i] as Point;
-    const curve = point.curve;
-    const previous = points[i - 1];
-    if (
-      curve &&
-      curve.type === 'arc' &&
-      !(
-        previous &&
-        isOrdinary(curve.rx) &&
-        isOrdinary(curve.ry) &&
-        isOrdinary(Math.hypot(point.x - previous.x, point.y - previous.y)) &&
-        Number.isFinite(curve.xAxisRotation ?? 0)
-      )
-    ) {
+const isUsableCurve = (
+  curve: NonNullable<Point['curve']>,
+  previous: Point | undefined,
+  point: Point
+): boolean => {
+  if (curve.type === 'arc') {
+    return (
+      !!previous &&
+      isUsableLength(curve.rx) &&
+      isUsableLength(curve.ry) &&
+      isUsableLength(Math.hypot(point.x - previous.x, point.y - previous.y)) &&
+      Number.isFinite((curve.xAxisRotation ?? 0) * 360)
+    );
+  }
+  return (
+    Number.isFinite(curve.x1) &&
+    Number.isFinite(curve.y1) &&
+    (curve.type === 'quadratic' ||
+      (Number.isFinite(curve.x2) && Number.isFinite(curve.y2)))
+  );
+};
+
+/**
+ * Writes curves the libraries cannot work with as straight lines, which is
+ * also how SVG draws such arcs. `cubify` of `points.js` never returns when an
+ * arc has a radius of zero, ends where it starts, or has coordinates its
+ * formulas cannot handle, so this has to run before anything else of
+ * `points.js`.
+ *
+ * @param points - Points of the outline, or one list per child of a group;
+ * changed in place
+ */
+const straightenBadCurves = (points: Array<Point | Point[]>): void => {
+  let previous: Point | undefined;
+  for (const point of points) {
+    if (Array.isArray(point)) {
+      straightenBadCurves(point);
+      continue;
+    }
+    if (point.curve && !isUsableCurve(point.curve, previous, point)) {
       delete point.curve;
     }
+    previous = point;
   }
+};
+
+/**
+ * Reads the points of a shape. Every arc in them can be converted to curves.
+ *
+ * @param shape - Shape to read
+ * @returns The points
+ */
+export const safePoints = (shape: ShapeType): Point[] => {
+  const points = toPoints(shape);
+  straightenBadCurves(points);
   return points;
 };
 
@@ -306,8 +348,8 @@ const straightenBadArcs = (points: Point[]): Point[] => {
  * @returns The matching `[from, to]` pair
  */
 const matchOutlines = (from: Point[], to: Point[]): [Point[], Point[]] => {
-  let fromSubPaths = splitSubPaths(cubify(straightenBadArcs(from)));
-  let toSubPaths = splitSubPaths(cubify(straightenBadArcs(to)));
+  let fromSubPaths = splitSubPaths(cubify(from));
+  let toSubPaths = splitSubPaths(cubify(to));
   if (fromSubPaths.length !== toSubPaths.length) {
     fromSubPaths = [fromSubPaths.flat()];
     toSubPaths = [toSubPaths.flat()];
