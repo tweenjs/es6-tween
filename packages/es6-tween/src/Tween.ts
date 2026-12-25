@@ -327,8 +327,12 @@ class Tween<
   /** Renderer applied to every tween that is bound to a node. */
   static Renderer: TweenRenderer | undefined;
 
+  // `declare`: the constructor assigns every field once, instead of creating
+  // it as `undefined` first. The order of the assignments there is the order
+  // in memory, what every frame reads comes first.
+
   /** Unique ID */
-  id: number;
+  declare id: number;
   /** Node the tween is bound to, if any */
   declare node: TweenNode | null | undefined;
   /**
@@ -339,40 +343,42 @@ class Tween<
   /** See {@link InitialValuesHook} */
   declare InitialValues: InitialValuesHook | undefined;
 
-  _valuesEnd: TweenContainer | null;
-  _valuesStart: TweenContainer;
+  declare _valuesEnd: TweenContainer | null;
+  declare _valuesStart: TweenContainer;
   /** `_valuesStart` and `_valuesEnd` have been prepared for interpolation */
-  _valuesProcessed: boolean;
+  declare _valuesProcessed: boolean;
 
-  _duration: number;
-  _easingFunction: EasingInput;
-  _easingReverse: EasingInput | null;
-  _interpolationFunction: InterpolationInput;
+  declare _duration: number;
+  declare _easingFunction: EasingInput;
+  declare _easingReverse: EasingInput | null;
+  declare _interpolationFunction: InterpolationInput;
 
-  _startTime: number;
-  _initTime: number;
-  _delayTime: number;
+  declare _startTime: number;
+  declare _initTime: number;
+  declare _delayTime: number;
   declare _reverseDelayTime: number | undefined;
   /** Repeats left */
-  _repeat: number;
+  declare _repeat: number;
   /** Repeats requested */
-  _r: number;
-  _isPlaying: boolean;
-  _yoyo: boolean;
-  _reversed: boolean;
+  declare _r: number;
+  declare _isPlaying: boolean;
+  declare _yoyo: boolean;
+  declare _reversed: boolean;
 
-  _onStartCallbackFired: boolean;
+  declare _onStartCallbackFired: boolean;
   declare _rendered: boolean | undefined;
   /** The static renderer has been initialised for this tween */
   declare __render: boolean | undefined;
-  _pausedTime: number | null;
-  _isFinite: boolean;
-  _maxListener: number;
-  _chainedTweens: AnyTween[];
-  _chainedTweensCount: number;
-  _prevTime: number | null;
+  declare _pausedTime: number | null;
+  declare _isFinite: boolean;
+  declare _maxListener: number;
+  declare _chainedTweens: AnyTween[];
+  declare _chainedTweensCount: number;
+  declare _prevTime: number | null;
   /** Listener slots per event; a slot is `null` once its listener is removed */
-  _listeners: Map<string, Array<AnyListener | null>>;
+  declare _listeners: Map<string, Array<AnyListener | null>>;
+  /** Kept by the update loop: slot of this tween in the list, `-1` if none */
+  declare _listIndex: number;
 
   /**
    * Creates a tween from start values, target values and options in one call.
@@ -477,45 +483,59 @@ class Tween<
     // The first argument is told apart by shape: nodes have a `nodeType`,
     // lists of nodes have a `length`.
     const probe = node as { nodeType?: unknown; length?: unknown } | null;
-    if (!!node && typeof node === 'object' && !object && !probe?.nodeType) {
-      object = this.object = node as T;
-    } else if (
+    const isObject =
+      !!node && typeof node === 'object' && !object && !probe?.nodeType;
+    const isBound =
+      !isObject &&
       !!node &&
-      (probe?.nodeType || probe?.length || typeof node === 'string')
-    ) {
-      const resolved = (this.node = Selector(node));
-      object = this.object = NodeCache(
+      !!(probe?.nodeType || probe?.length || typeof node === 'string');
+    let resolved: TweenNode | null | undefined;
+    if (isObject) {
+      object = node as T;
+    } else if (isBound) {
+      resolved = Selector(node);
+      // Before `_startTime` is set: a tween that was not started has none
+      // in common with the tween that animates the node already
+      object = NodeCache(
         resolved,
         object && asContainer(object),
         this
       ) as T | null | undefined;
     }
-    this._valuesEnd = null;
-    this._valuesStart = Array.isArray(object) ? [] : {};
-    this._valuesProcessed = false;
-
-    this._duration = 1000;
-    this._easingFunction = defaultEasing;
-    this._easingReverse = defaultEasing;
-    this._interpolationFunction = Interpolation.Linear;
-
+    // Tweens that wait for their start read these four, and nothing else
     this._startTime = 0;
-    this._initTime = 0;
-    this._delayTime = 0;
-    this._repeat = 0;
-    this._r = 0;
-    this._isPlaying = false;
-    this._yoyo = false;
-    this._reversed = false;
-
-    this._onStartCallbackFired = false;
-    this._pausedTime = null;
-    this._isFinite = true;
-    this._maxListener = 15;
-    this._chainedTweens = [];
-    this._chainedTweensCount = 0;
+    this._duration = 1000;
     this._prevTime = null;
+    this._isPlaying = false;
+    this._listIndex = -1;
+
+    this._reversed = false;
+    this._onStartCallbackFired = false;
+    this._easingFunction = defaultEasing;
+    this._interpolationFunction = Interpolation.Linear;
+    this._easingReverse = defaultEasing;
+    this._delayTime = 0;
+    this._yoyo = false;
+    this._valuesStart = Array.isArray(object) ? [] : {};
+    this._valuesEnd = null;
+    this._isFinite = true;
+    this._chainedTweensCount = 0;
+    this._repeat = 0;
     this._listeners = new Map();
+    this._maxListener = 15;
+
+    this._valuesProcessed = false;
+    this._initTime = 0;
+    this._r = 0;
+    this._pausedTime = null;
+    this._chainedTweens = [];
+    // Last, so that all tweens have the fields above at the same place
+    if (isBound) {
+      this.node = resolved;
+    }
+    if (isObject || isBound) {
+      this.object = object as T | null | undefined;
+    }
   }
 
   /**
