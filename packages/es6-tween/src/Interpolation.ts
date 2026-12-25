@@ -164,6 +164,11 @@ const Interpolation: InterpolationCollection = {
   },
 
   Bezier(v: TweenList, k: number, value?: TweenValue): TweenValue {
+    // Objects and arrays are handled apart, which keeps this function, run for
+    // every number, small
+    if (typeof value === 'object' && value !== null && v.length > 0) {
+      return bezierContainer(v, k, value);
+    }
     const utils = Interpolation.Utils;
     let b = utils.Reset(value);
     if (
@@ -177,10 +182,9 @@ const Interpolation: InterpolationCollection = {
     if (typeof b === 'string') {
       return n >= 0 ? bezierString(v, n, k) : b;
     }
-    const isNumber = typeof b === 'number';
-    const isArray = !isNumber && Array.isArray(b);
-    if (!isNumber && !isArray && (typeof b !== 'object' || b === null)) {
-      return b;
+    if (typeof b !== 'number') {
+      // Only a replaced `Utils.Reset` or an empty list gives a container here
+      return typeof b === 'object' && b !== null ? bezierGeneric(v, k, b) : b;
     }
     const row = ROWS[n] ?? bernsteinRow(n);
     if (row === undefined) {
@@ -190,48 +194,15 @@ const Interpolation: InterpolationCollection = {
     }
     const q = 1 - k;
 
-    if (isNumber) {
-      // A plain `number` accumulator stays an unboxed double in the
-      // optimizing compilers; `b` is a `TweenValue` and would be re-tagged
-      // (boxed) on every addition.
-      let sum = b as number;
-      for (let i = 0; i <= n; i++) {
-        // Same operands, same order as `pw(1 - k, n - i) * pw(k, i) * x * fn(n, i)`
-        sum += POW(q, n - i) * POW(k, i) * toNumber(v[i]) * (row[i] as number);
-      }
-      return sum;
-    }
-
+    // A plain `number` accumulator stays an unboxed double in the
+    // optimizing compilers; `b` is a `TweenValue` and would be re-tagged
+    // (boxed) on every addition.
+    let sum = b as number;
     for (let i = 0; i <= n; i++) {
       // Same operands, same order as `pw(1 - k, n - i) * pw(k, i) * x * fn(n, i)`
-      const w = POW(q, n - i) * POW(k, i);
-      const c = row[i] as number;
-      if (isArray) {
-        const list = b as TweenList;
-        const point = bag(v[i]);
-        for (let p = 0, len = list.length; p < len; p++) {
-          const current = list[p];
-          if (typeof current === 'number') {
-            list[p] = current + w * toNumber(point[p]) * c;
-          } else {
-            list[p] = point[p];
-          }
-        }
-      } else {
-        const record = b as TweenRecord;
-        const point = bag(v[i]);
-        for (const p in record) {
-          const current = record[p];
-          if (typeof current === 'number') {
-            record[p] = current + w * toNumber(point[p]) * c;
-          } else {
-            record[p] = point[p];
-          }
-        }
-      }
+      sum += POW(q, n - i) * POW(k, i) * toNumber(v[i]) * (row[i] as number);
     }
-
-    return b;
+    return sum;
   },
 
   CatmullRom(v: TweenList, k: number, value?: TweenValue): TweenValue {
@@ -438,6 +409,83 @@ const Interpolation: InterpolationCollection = {
 };
 
 /**
+ * Object and array branch of `Bezier`, for at least one point.
+ *
+ * @param v - Control points
+ * @param k - Eased progress
+ * @param value - Buffer the result is written into
+ * @returns The buffer
+ */
+function bezierContainer(
+  v: TweenList,
+  k: number,
+  value: TweenContainer
+): TweenValue {
+  const utils = Interpolation.Utils;
+  // `Reset` must not reach nested containers: they can be the points' own.
+  // For a flat buffer the built-in one is replaced by `zeroFlat`, which finds
+  // that out in the same pass
+  let b: TweenValue;
+  if (utils.Reset === RESET) {
+    if (!zeroFlat(value)) {
+      return bezierByKey(v, k, value);
+    }
+    b = value;
+  } else if (hasNested(value)) {
+    return bezierByKey(v, k, value);
+  } else {
+    b = utils.Reset(value);
+  }
+  const n = v.length - 1;
+  const row =
+    utils.Bernstein === BERNSTEIN &&
+    utils.Factorial === FACTORIAL &&
+    Math.pow === POW &&
+    typeof b === 'object' &&
+    b !== null
+      ? (ROWS[n] ?? bernsteinRow(n))
+      : undefined;
+  if (row === undefined) {
+    return isLongDegree(n) && typeof b === 'object' && b !== null
+      ? bezierByKey(v, k, b)
+      : bezierGeneric(v, k, b);
+  }
+  const isArray = Array.isArray(b);
+  const q = 1 - k;
+
+  for (let i = 0; i <= n; i++) {
+    // Same operands, same order as `pw(1 - k, n - i) * pw(k, i) * x * fn(n, i)`
+    const w = POW(q, n - i) * POW(k, i);
+    const c = row[i] as number;
+    if (isArray) {
+      const list = b as TweenList;
+      const point = bag(v[i]);
+      for (let p = 0, len = list.length; p < len; p++) {
+        const current = list[p];
+        if (typeof current === 'number') {
+          list[p] = current + w * toNumber(point[p]) * c;
+        } else {
+          list[p] = point[p];
+        }
+      }
+    } else {
+      const record = b as TweenRecord;
+      const point = bag(v[i]);
+      for (const p in record) {
+        const current = record[p];
+        if (typeof current === 'number') {
+          record[p] = current + w * toNumber(point[p]) * c;
+        } else {
+          record[p] = point[p];
+        }
+      }
+    }
+  }
+
+  return b;
+}
+
+/**
  * Object, array and split-string branch of `Utils.Linear`. It is a function of
  * its own so that `Utils.Linear`, which runs for every plain number, stays
  * small enough to be inlined into its callers.
@@ -632,11 +680,12 @@ function longWeights(n: number, k: number): number[] {
 
 /**
  * `Bezier` with the weights computed once per call and the buffer walked key
- * by key. Used for long curves.
+ * by key. Used for long curves, and for buffers holding containers: those are
+ * interpolated too, and never written into while they belong to a point.
  *
  * @param v - Control points
  * @param k - Eased progress
- * @param buffer - Current value after `Utils.Reset`: a number or a container
+ * @param buffer - A number (after `Utils.Reset`) or a container
  * @returns The interpolated value
  */
 function bezierByKey(v: TweenList, k: number, buffer: TweenValue): TweenValue {
@@ -674,7 +723,8 @@ function bezierByKey(v: TweenList, k: number, buffer: TweenValue): TweenValue {
     ? Array.from(buffer.keys())
     : forInKeys(target);
   for (const key of keys) {
-    if (typeof target[key] === 'number') {
+    const current = target[key];
+    if (typeof current === 'number') {
       let sum = 0;
       for (let i = 0; i <= n; i++) {
         sum +=
@@ -683,6 +733,17 @@ function bezierByKey(v: TweenList, k: number, buffer: TweenValue): TweenValue {
           (coefficients[i] as number);
       }
       target[key] = sum;
+      continue;
+    }
+    const points = isNestable(current) ? v.map((point) => bag(point)[key]) : [];
+    if (points.length && points.every(isNestable)) {
+      // A shallow copy is enough: the call below checks the next level
+      const own = !points.includes(current)
+        ? current
+        : Array.isArray(current)
+          ? current.slice()
+          : { ...(current as TweenRecord) };
+      target[key] = Interpolation.Bezier(points, k, own as TweenValue);
     } else {
       // Read every point, as the loop over short curves does
       for (let i = 0; i <= n; i++) {
@@ -691,6 +752,87 @@ function bezierByKey(v: TweenList, k: number, buffer: TweenValue): TweenValue {
     }
   }
   return buffer;
+}
+
+/**
+ * `Utils.Reset` for a buffer without containers, in one pass.
+ *
+ * @param value - Buffer of `Bezier`
+ * @returns `false` as soon as a container is met; numbers before it are zeroed
+ * already, which `bezierByKey` does not mind
+ */
+function zeroFlat(value: TweenContainer): boolean {
+  if (Array.isArray(value)) {
+    for (let i = 0, len = value.length; i < len; i++) {
+      const item = value[i];
+      if (typeof item === 'number') {
+        value[i] = 0;
+      } else if (typeof item === 'object' && item !== null) {
+        return false;
+      }
+    }
+    return true;
+  }
+  const record = bag(value);
+  for (const key in record) {
+    const item = record[key];
+    if (typeof item === 'number') {
+      record[key] = 0;
+    } else if (typeof item === 'object' && item !== null) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Tells whether a buffer holds an object or array.
+ *
+ * @param value - Buffer of `Bezier`
+ * @returns `true` when any of its values is a container
+ */
+function hasNested(value: TweenContainer): boolean {
+  if (Array.isArray(value)) {
+    for (let i = 0, len = value.length; i < len; i++) {
+      const item = value[i];
+      if (typeof item === 'object' && item !== null) {
+        return true;
+      }
+    }
+    return false;
+  }
+  const record = bag(value);
+  for (const key in record) {
+    const item = record[key];
+    if (typeof item === 'object' && item !== null) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Tells whether `Bezier` can interpolate inside a value: an array, or an
+ * object with keys. Split strings, DOM nodes and objects without keys (a
+ * `Date`) are taken over from the last point as they are.
+ *
+ * @param value - Value of a buffer or of a point
+ * @returns `true` for a container to walk into
+ */
+function isNestable(value: TweenValue): boolean {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  if (Array.isArray(value)) {
+    return !(value as TweenList).isString;
+  }
+  if ((value as TweenRecord)['nodeType']) {
+    return false;
+  }
+  for (const _key in value) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -856,8 +998,9 @@ function catmullRomNumber(
 const LINEAR = Interpolation.Utils.Linear;
 const CATMULL_ROM = Interpolation.Utils.CatmullRom;
 
-/** Built-in `Utils.Bernstein`, `Utils.Factorial` and `Math.pow`. */
+/** Built-in `Utils.Reset`, `Bernstein`, `Factorial` and `Math.pow`. */
 const BERNSTEIN = Interpolation.Utils.Bernstein;
+const RESET = Interpolation.Utils.Reset;
 const FACTORIAL = Interpolation.Utils.Factorial;
 const POW = Math.pow;
 

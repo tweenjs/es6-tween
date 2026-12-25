@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import { decomposeString } from '../packages/es6-tween/src/constants.ts';
 import type { TweenValue } from '../packages/es6-tween/src/constants.ts';
 import Interpolation from '../packages/es6-tween/src/Interpolation.ts';
+import { Tween } from '../packages/es6-tween/src/index.ts';
 
 const { Linear, Bezier, CatmullRom, Utils } = Interpolation;
 
@@ -154,13 +155,40 @@ test('quirk: Bezier on strings drops the first token', () => {
   assert.equal(Bezier(v, 0.8, 'x'), '4,5,6)');
 });
 
-test('quirk: Bezier hands out, then zeroes, nested point values', () => {
+test('Bezier interpolates nested values and leaves the points alone', () => {
   const nested = [1, 2];
+  const points: TweenValue[] = [[[5, 6]], [nested]];
   const buffer: TweenValue[] = [[0, 0]];
-  Bezier([[[5, 6]], [nested]], 0.5, buffer);
-  assert.equal(buffer[0], nested);
-  Bezier([[[5, 6]], [nested]], 0.5, buffer);
-  assert.deepEqual(nested, [0, 0]);
+  for (let frame = 0; frame < 2; frame++) {
+    Bezier(points, 0.5, buffer);
+    assert.deepEqual(buffer, [[3, 4]]);
+  }
+  assert.deepEqual(points, [[[5, 6]], [[1, 2]]]);
+  // A buffer that shares a nested value with a point gets its own copy
+  const shared: TweenValue[] = [nested];
+  Bezier(points, 0.5, shared);
+  assert.deepEqual(shared, [[3, 4]]);
+  assert.deepEqual(nested, [1, 2]);
+});
+
+test('Bezier tweens nested objects without damaging the end values', () => {
+  const object = { p: { q: { y: 0 }, list: [1, 2], label: 'a' } };
+  const ends = [
+    { q: { y: 10 }, list: [3, 4], label: 'b' },
+    { q: { y: 20 }, list: [5, 6], label: 'c' }
+  ];
+  const copy = structuredClone(ends);
+  const tween = new Tween(object)
+    .to({ p: ends }, 100)
+    .interpolation(Bezier)
+    .start(0);
+  tween.update(50);
+  assert.deepEqual(object.p, { q: { y: 10 }, list: [3, 4], label: 'c' });
+  tween.update(100);
+  assert.deepEqual(object.p, copy[1]);
+  // The tween puts the start value in front of the list
+  assert.notEqual(object.p.q, ends[2]?.q);
+  assert.deepEqual(ends.slice(-2), copy);
 });
 
 test('Bezier works with more points than factorials allow', () => {
