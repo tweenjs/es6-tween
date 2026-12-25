@@ -64,12 +64,16 @@ const URL_ATTRIBUTES: ReadonlySet<string> = new Set([
   'values'
 ]);
 
-/** Elements that open a `data:` document and run the scripts inside it. */
+/**
+ * Elements that open a `data:` document and run the scripts inside it. `use`
+ * did so in older browsers, with the rights of the page.
+ */
 const FRAMES: ReadonlySet<string> = new Set([
   'iframe',
   'frame',
   'object',
-  'embed'
+  'embed',
+  'use'
 ]);
 
 /**
@@ -193,7 +197,12 @@ const isScriptSink = function (
 ): boolean {
   // Local names of elements that work as such are already lowercase
   const element = node.localName;
-  if (element === 'script' || isScriptUrl(value, 0, element)) {
+  // The address of `<base>` decides where relative script addresses lead to
+  if (
+    element === 'script' ||
+    element === 'base' ||
+    isScriptUrl(value, 0, element)
+  ) {
     return true;
   }
   // `values` of an SVG animation is a list separated by semicolons

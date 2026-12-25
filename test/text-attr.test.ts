@@ -225,3 +225,13 @@ await test('css does not write to a form field named style', { skip }, () => {
   assert.deepEqual(field, { nodeType: 1 });
   assert.deepEqual(style, { innerHTML: '<img>' });
 });
+
+await test('attr leaves base alone and blocks documents in use', { skip }, () => {
+  assert.deepEqual(written({ href: 'https://example.com/' }, 'base'), []);
+  assert.deepEqual(written({ target: '_top' }, 'base'), ['target']);
+  for (const name of ['href', 'xlink:href']) {
+    const url = 'data:image/svg+xml,<svg id="a"/>#a';
+    assert.deepEqual(written({ [name]: url }, 'use'), []);
+    assert.deepEqual(written({ [name]: '#a' }, 'use'), [name]);
+  }
+});
