@@ -489,4 +489,28 @@ describe('values of several runs', () => {
     assert.equal(object.item.self, object.item);
     assert.equal(object.list[0]?.x, 1);
   });
+
+  test('class instances in a list stay and do not drift', () => {
+    class Point {
+      x: number;
+      constructor(x: number) {
+        this.x = x;
+      }
+      double(): number {
+        return this.x * 2;
+      }
+    }
+    const first = new Point(0);
+    const object = { points: [first, new Point(1)] };
+    const tween = new Tween(object)
+      .to({ points: [{ x: 10 }, { x: 11 }] }, 100)
+      .start(0);
+    for (const time of [50, 50, 50]) {
+      tween.update(time);
+      assert.deepEqual(object.points.map((p) => p.double()), [10, 12]);
+    }
+    tween.reassignValues(0);
+    assert.equal(object.points[0], first);
+    assert.equal(first.x, 0);
+  });
 });

@@ -431,6 +431,21 @@ export const alignTokens = (from: TweenList, to: TweenList): TweenList => {
 const isNode = (value: TweenContainer): boolean =>
   !Array.isArray(value) && !!value.nodeType;
 
+/**
+ * Tells whether a container was made by a class, so that a copy as a plain
+ * object would lose its methods.
+ *
+ * @param value - Object or array
+ * @returns `false` for arrays and plain objects
+ */
+const isInstance = (value: TweenContainer): boolean => {
+  if (Array.isArray(value)) {
+    return false;
+  }
+  const proto: unknown = Object.getPrototypeOf(value);
+  return proto !== Object.prototype && proto !== null;
+};
+
 /** Copies of {@link copyContainer} by the container they were made from. */
 type Copies = Map<TweenContainer, TweenContainer>;
 
@@ -471,8 +486,8 @@ const register = (
  * @param source - Object or array to copy
  * @param known - Copies made so far. Only containers that hold other
  * containers are entered: that ends cycles, and flat values cost nothing
- * @param nullAsObject - Copy `null` in an object as `{}`, as `deepCopy` always
- * did
+ * @param legacy - Copy as `deepCopy` always did: `null` in an object becomes
+ * `{}`, and a list shares the class instances it holds
  * @param parent - Container around `source` while `known` is not needed yet
  * @param parentCopy - Copy of `parent`
  * @returns The copy
@@ -480,7 +495,7 @@ const register = (
 export const copyContainer = (
   source: TweenContainer,
   known: Copies | undefined,
-  nullAsObject: boolean,
+  legacy: boolean,
   parent?: TweenContainer,
   parentCopy?: TweenContainer
 ): TweenContainer => {
@@ -494,7 +509,12 @@ export const copyContainer = (
     }
     for (let i = 0, len = list.length; i < len; i++) {
       const value = list[i];
-      if (typeof value !== 'object' || value === null || isNode(value)) {
+      if (
+        typeof value !== 'object' ||
+        value === null ||
+        isNode(value) ||
+        (legacy && isInstance(value))
+      ) {
         continue;
       }
       if (!isKnown) {
@@ -505,7 +525,7 @@ export const copyContainer = (
         value === source
           ? list
           : (copies?.get(value) ??
-            copyContainer(value, copies, nullAsObject, source, list));
+            copyContainer(value, copies, legacy, source, list));
     }
     return list;
   }
@@ -518,7 +538,7 @@ export const copyContainer = (
     if (typeof value !== 'object' || (value !== null && isNode(value))) {
       record[prop] = value;
     } else if (value === null) {
-      record[prop] = nullAsObject ? {} : null;
+      record[prop] = legacy ? {} : null;
     } else {
       if (!isKnown) {
         isKnown = true;
@@ -528,7 +548,7 @@ export const copyContainer = (
         value === source
           ? record
           : (copies?.get(value) ??
-            copyContainer(value, copies, nullAsObject, source, record));
+            copyContainer(value, copies, legacy, source, record));
     }
   }
   return record;

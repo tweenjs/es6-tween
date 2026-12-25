@@ -223,8 +223,9 @@ const isBuiltInMethod = (value: TweenValue, key: TweenKey): boolean =>
 
 /**
  * Copies a value with everything in it. Primitives, functions and DOM nodes
- * are returned as they are. An object that contains itself gives a copy that
- * contains itself. A key named `__proto__` is left out.
+ * are returned as they are, and so are class instances inside a list. An
+ * object that contains itself gives a copy that contains itself. A key named
+ * `__proto__` is left out.
  *
  * @param source - Value to copy
  * @returns The copy
@@ -483,6 +484,23 @@ export function decompose(
 }
 
 /**
+ * Replaces a start value by a copy of itself.
+ *
+ * @param from - Container of start values; updated in place
+ * @param prop - Property to replace
+ * @param value - Value of that property
+ * @returns `from`
+ */
+const withCopyOf = (
+  from: TweenRecord,
+  prop: TweenKey,
+  value: TweenContainer
+): TweenRecord => {
+  from[prop] = copyContainer(value, undefined, false);
+  return from;
+};
+
+/**
  * Does the work of {@link decompose} on one nesting level.
  *
  * @param prop - Property to prepare
@@ -560,6 +578,19 @@ function prepare(
       cutCycles(rootFrom, rootTo, new Map());
     }
     const nested = bag(obj)[prop] as TweenContainer;
+    if (fromValue === nested && from !== obj) {
+      // A class instance in a list. As start value and output in one it would
+      // begin every frame where the last one ended: keep a copy of the start
+      return prepare(
+        prop,
+        obj,
+        withCopyOf(fromBag, prop, fromValue),
+        to,
+        rootFrom,
+        rootTo,
+        depth
+      );
+    }
     if (Array.isArray(fromValue) && !fromValue.isString) {
       const toList = bag(toValue);
       return fromValue.map((a, i) => {

@@ -426,6 +426,14 @@ await test('deepCopy copies objects and shares the rest', () => {
   // Legacy: `null` becomes an object, the string marker of a list is lost
   assert.deepEqual(deepCopy(null), {});
   assert.deepEqual(deepCopy(tokens(1, 'px')), [1, 'px']);
+  // Lists hand class instances on as they are, plain objects are copied
+  const date = new Date(0);
+  const plain = { x: 1 };
+  const list = deepCopy([date as never, plain, [date as never]]) as unknown[];
+  assert.equal(list[0], date);
+  assert.notEqual(list[1], plain);
+  assert.deepEqual(list[1], plain);
+  assert.equal((list[2] as unknown[])[0], date);
   assert.equal(deepCopy('a'), 'a');
   assert.equal(deepCopy(undefined), undefined);
 });
