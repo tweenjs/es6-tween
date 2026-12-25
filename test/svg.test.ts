@@ -1,0 +1,228 @@
+/**
+ * Characterisation of the morph and draw plug-ins as they behave today, run
+ * from their script-tag bundles against stubs that record every DOM write.
+ *
+ * Run `bun run build` first.
+ */
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import vm from 'node:vm';
+
+const packages = path.join(import.meta.dirname, '../packages');
+const bundles = [
+  'es6-tween/bundled/Tween.min.js',
+  'es6tween-plugin-morph/morph.min.js',
+  'es6tween-plugin-draw/draw.min.js'
+].map((file) => path.join(packages, file));
+const skip =
+  !bundles.every((file) => existsSync(file)) &&
+  'Bundles are missing: run `bun run build` first';
+
+/** Every DOM write since the last {@link writes}. */
+let log: string[] = [];
+
+/** The part of an element the plug-ins use. */
+class Element {
+  tagName: string;
+  nodeType = 1;
+  parentNode: Element | null = null;
+  children: Element[] = [];
+  style: Record<string, unknown>;
+  attrs: Map<string, string>;
+
+  constructor(tagName: string, attrs: Record<string, string> = {}) {
+    this.tagName = tagName;
+    this.attrs = new Map(Object.entries(attrs));
+    this.style = new Proxy<Record<string, unknown>>(
+      { transform: '' },
+      {
+        set: (target, key, value) => {
+          log.push(`style ${String(key)}=${String(value)}`);
+          target[String(key)] = value;
+          return true;
+        }
+      }
+    );
+  }
+  getAttribute(name: string): string | null {
+    return this.attrs.get(name) ?? null;
+  }
+  setAttribute(name: string, value: string): void {
+    log.push(`${this.tagName} ${name}=${value}`);
+    this.attrs.set(name, value);
+  }
+  replaceChild(next: Element, previous: Element): void {
+    log.push(`replace ${previous.tagName} with ${next.tagName}`);
+    next.parentNode = this;
+  }
+  getTotalLength(): number {
+    return 200;
+  }
+  getPointAtLength(length: number): { x: number; y: number } {
+    return { x: length, y: length / 2 };
+  }
+}
+class SVGElement extends Element {}
+class SVGPathElement extends SVGElement {}
+class SVGCircleElement extends SVGElement {}
+class HTMLElement extends Element {}
+
+/** A plug-in, loosely typed: the bundles are plain scripts. */
+interface Plugin {
+  init(this: object, start: unknown, end: unknown): unknown;
+  update(this: object, a: unknown, b: unknown, c: unknown, v: number): void;
+}
+
+/**
+ * Loads the bundles in a realm with the stubs as its DOM.
+ *
+ * @returns The plug-ins they register
+ */
+const load = (): Record<string, Plugin> => {
+  const element = (tag: string): Element =>
+    tag === 'path' ? new SVGPathElement(tag) : new HTMLElement(tag);
+  const realm = vm.createContext({
+    setTimeout,
+    clearTimeout,
+    performance,
+    Element,
+    SVGElement,
+    SVGPathElement,
+    SVGCircleElement,
+    HTMLElement,
+    document: {
+      createElement: element,
+      createElementNS: (_ns: string, tag: string) => element(tag)
+    }
+  });
+  Object.assign(realm, { window: realm });
+  for (const file of bundles) {
+    vm.runInContext(readFileSync(file, 'utf8'), realm, { filename: file });
+  }
+  return vm.runInContext('TWEEN.Plugins', realm) as Record<string, Plugin>;
+};
+
+const plugins: Record<string, Plugin> = skip ? {} : load();
+
+/**
+ * Returns the writes made since the last call.
+ *
+ * @returns The writes, in order
+ */
+const writes = (): string[] => log.splice(0);
+
+/**
+ * Initialises a plug-in on a node.
+ *
+ * @param name - Plug-in name
+ * @param node - Node of the tween
+ * @param start - Start value
+ * @param end - End value
+ * @returns A function that draws a frame and returns its writes
+ */
+const tween = (
+  name: string,
+  node: Element,
+  start: unknown,
+  end: unknown
+): ((v: number) => string[]) => {
+  const state = { node };
+  const plugin = plugins[name] as Plugin;
+  plugin.init.call(state, start, end);
+  return (v) => {
+    writes();
+    plugin.update.call(state, undefined, start, end, v);
+    return writes();
+  };
+};
+
+const square = 'M0,0L10,0L10,10L0,10L0,0';
+const bigger = 'M0,0L30,0L30,30L0,30L0,0';
+
+await test('morph writes the d of lines at each progress', { skip }, () => {
+  const frame = tween('morph', new SVGPathElement('path'), square, bigger);
+  assert.deepEqual(frame(0), ['path d=M0,0L10,0L10,10L0,10L0,0']);
+  assert.deepEqual(frame(0.5), ['path d=M0,0L20,0L20,20L0,20L0,0']);
+  assert.deepEqual(frame(1), ['path d=M0,0L30,0L30,30L0,30L0,0']);
+});
+
+await test('morph interpolates cubic and quadratic curves', { skip }, () => {
+  const cubic = tween(
+    'morph',
+    new SVGPathElement('path'),
+    'M0,0C0,10 10,10 10,0',
+    'M0,0C0,30 30,30 30,0'
+  );
+  assert.deepEqual(cubic(0.5), ['path d=M0,0C0,20,20,20,20,0']);
+  const quadratic = tween(
+    'morph',
+    new SVGPathElement('path'),
+    'M0,0Q5,10 10,0',
+    'M0,0Q15,30 30,0'
+  );
+  assert.deepEqual(quadratic(0.5), ['path d=M0,0Q10,20,20,0']);
+});
+
+await test('morph replaces other shapes with a path', { skip }, () => {
+  const parent = new SVGElement('svg');
+  const node = new SVGElement('rect', {
+    id: 'a',
+    x: '0',
+    y: '0',
+    width: '10',
+    height: '10',
+    fill: 'red'
+  });
+  node.parentNode = parent;
+  writes();
+  const frame = tween('morph', node, undefined, bigger);
+  const created = writes();
+  assert.equal(created[0], 'path id=a');
+  assert.match(created[1] ?? '', /^path d=M/);
+  assert.equal(created[2], 'replace rect with path');
+  const drawn = frame(1);
+  assert.match(drawn[0] ?? '', /^path d=M/);
+  assert.deepEqual(drawn.slice(1), ['style fill=red']);
+});
+
+await test('morph drops arcs from the outline', { skip }, () => {
+  // Known bug: a pair of arcs writes nothing
+  const arc = 'M0,0A5,5 0 0 1 10,0';
+  const frame = tween('morph', new SVGPathElement('path'), arc, arc);
+  assert.deepEqual(frame(0.5), ['path d=M0,0']);
+});
+
+await test('morph throws on every frame on unequal outlines', { skip }, () => {
+  // Known bug: `autoFix` adds a point when it rotates an open outline
+  const frame = tween(
+    'morph',
+    new SVGPathElement('path'),
+    'M0,0L90,90',
+    'M0,0L50,90L90,10Z'
+  );
+  assert.throws(() => frame(0.5), { name: 'TypeError' });
+});
+
+await test('draw writes the dash offset and array', { skip }, () => {
+  const frame = tween(
+    'draw',
+    new SVGPathElement('path', { d: square }),
+    '0% 0%',
+    '10% 75.5%'
+  );
+  assert.deepEqual(frame(0), ['style strokeDashoffset=0', 'style strokeDasharray=0,200']);
+  assert.deepEqual(frame(0.5), ['style strokeDashoffset=-10', 'style strokeDasharray=65.5,200']);
+  assert.deepEqual(frame(0.333), ['style strokeDashoffset=-6.66', 'style strokeDasharray=43.62,200']);
+});
+
+await test('alongPath and motionPath move an element', { skip }, () => {
+  const dot = new SVGCircleElement('circle', { cx: '5', cy: '7' });
+  const along = tween('alongPath', dot, undefined, { shape: square, angle: true });
+  assert.deepEqual(along(0.5), ['circle transform=translate(95 43)']);
+  const box = new HTMLElement('div');
+  const track = new SVGPathElement('path', { d: square });
+  const motion = tween('motionPath', track, undefined, { shape: box });
+  assert.deepEqual(motion(0.5), ['style transform=translate(100px, 50px) rotate(0deg)']);
+});
