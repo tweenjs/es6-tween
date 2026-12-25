@@ -480,6 +480,17 @@ const cutCycles = (
 };
 
 /**
+ * Tells whether a value is a DOM node. Nodes are values as a whole, as in
+ * {@link deepCopy}: walking into one would visit the entire document and write
+ * tokens into its attributes.
+ *
+ * @param value - Object or array
+ * @returns `true` when it has a `nodeType`
+ */
+const isNode = (value: TweenContainer): boolean =>
+  !Array.isArray(value) && !!value.nodeType;
+
+/**
  * Prepares `from[prop]` and `to[prop]` for interpolation: strings are split
  * into tokens in place, nested containers are walked recursively. Strings of
  * end values that were prepared before, for another tween, stay as they are.
@@ -592,7 +603,7 @@ function prepare(
   } else if (typeof fromValue === 'object' && typeof toValue === 'object') {
     if (toValue === null) {
       return true;
-    } else if (fromValue === null) {
+    } else if (fromValue === null || isNode(fromValue) || isNode(toValue)) {
       return false;
     }
     if (depth === CYCLE_CHECK_DEPTH && !cyclesCut) {
@@ -863,6 +874,9 @@ export function recompose(
         }
       }
     } else if (!Array.isArray(fromValue) || !fromValue.isString) {
+      if (isNode(fromValue) || isNode(toValue)) {
+        return objBag[prop];
+      }
       const fromRecord = bag(fromValue);
       const toRecord = bag(toValue);
       for (const i in fromRecord) {
