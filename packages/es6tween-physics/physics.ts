@@ -127,9 +127,9 @@ interface BezierSegment {
 
 /**
  * Merges options over defaults. Options that are missing, `null` or
- * `undefined` keep their default. Walks `Object.keys` (the same own
- * enumerable string keys, in the same order, as `Object.entries`) and reads
- * each value directly, without allocating a `[key, value]` array per option.
+ * `undefined` keep their default. Visits the own enumerable string keys in
+ * the order, and with the steps, of `Object.entries`, without allocating a
+ * `[key, value]` array per option.
  *
  * @typeParam D - Shape of the defaults
  * @typeParam O - Shape of the options
@@ -146,12 +146,16 @@ function withDefaults<D extends object, O extends object>(
   };
   if (options) {
     const given = options as Record<string, unknown>;
-    const keys = Object.keys(given);
+    const keys = Object.getOwnPropertyNames(given);
     for (let i = 0; i < keys.length; i++) {
       const key = keys[i] as string;
-      const value = given[key];
-      if (value !== undefined && value !== null) {
-        merged[key] = value;
+      // Asked just before the read: a getter of an earlier option may have
+      // removed, hidden or revealed this one
+      if (Object.prototype.propertyIsEnumerable.call(given, key)) {
+        const value = given[key];
+        if (value !== undefined && value !== null) {
+          merged[key] = value;
+        }
       }
     }
   }
@@ -196,6 +200,30 @@ const gravityDefaults: Required<Omit<GravityOptions, 'returnsToSelf'>> = {
 const frictionDefaults: Required<FrictionOptions> = { friction: 500 };
 
 /**
+ * Phase of the anticipation of a {@link spring}. A function of the module, so
+ * that creating a spring allocates no closure for it.
+ *
+ * @param amplitude - Amplitude at a shifted progress
+ * @param sShift - `s / (1 - s)`
+ * @param oneMinusS - `1 - s`
+ * @param frequency - Frequency of the spring
+ * @param s - Part of the duration spent on anticipation
+ * @returns The angle `b` at its start and the factor `a` of the progress
+ */
+const anticipationPhase = (
+  amplitude: (t: number) => number,
+  sShift: number,
+  oneMinusS: number,
+  frequency: number,
+  s: number
+): { a: number; b: number } => {
+  const yS = sShift - sShift;
+  const y0 = 0 / oneMinusS - sShift;
+  const b = Math.acos(1 / amplitude(yS));
+  return { a: (Math.acos(1 / amplitude(y0)) - b) / (frequency * -s), b };
+};
+
+/**
  * Spring: overshoots the end value and oscillates around it.
  *
  * @param options - Options of the spring
@@ -238,19 +266,21 @@ export const spring: EasingFactory<SpringOptions, Required<SpringOptions>> =
      */
     const A1 = (t: number): number => (a1 * t * anticipationStrength) / 100 + b1;
 
-    // Phase of the anticipation, the same for every frame
-    const yS = sShift - sShift;
-    const y0 = 0 / oneMinusS - sShift;
-    const bAnticipation = Math.acos(1 / A1(yS));
-    const aAnticipation =
-      (Math.acos(1 / A1(y0)) - bAnticipation) / (frequency * -s);
+    // Computed once, and only for a spring that anticipates: the default one
+    // never needs it. A strength that is not a number is converted (or throws)
+    // at every use, so its phase is computed by each frame that anticipates.
+    const keptPhase =
+      s > 0 && typeof anticipationStrength === 'number'
+        ? anticipationPhase(A1, sShift, oneMinusS, frequency, s)
+        : null;
 
     return (t: number): number => {
       const frictionT = t / oneMinusS - sShift;
 
       if (t < s) {
-        const angle = frequency * (t - s) * aAnticipation + bAnticipation;
-        return 1 - A1(frictionT) * Math.cos(angle);
+        const { a, b } = keptPhase ?? anticipationPhase(A1, sShift, oneMinusS, frequency, s);
+        const At = A1(frictionT);
+        return 1 - At * Math.cos(frequency * (t - s) * a + b);
       }
 
       // Normal curve. The phase is `frequency * (t - s) * 1 + 0`: `* 1` is
@@ -468,9 +498,11 @@ const bezierCoordinateDyadic = (
 /**
  * Value of {@link bezierCoordinate} at `t = 0`, without the powers.
  * `Math.pow(1, n)` is exactly `1` and `Math.pow(0, n)` exactly `0`, so the
- * terms reduce to `p0`, `0 * p1`, `0 * p2` and `0 * p3`, added in the same
- * order: the result has the same bits for every input (NaN and infinities
- * included).
+ * terms reduce to `1 * p0`, `0 * p1`, `0 * p2` and `0 * p3`, added in the
+ * same order: the result has the same bits for every input (NaN and
+ * infinities included). The `1 *` must stay: it converts a coordinate that
+ * came as a string (from JSON or an attribute) to a number, without which
+ * `+` would concatenate.
  *
  * @param p0 - Start anchor
  * @param p1 - First control point
@@ -479,7 +511,7 @@ const bezierCoordinateDyadic = (
  * @returns The coordinate at the start of the segment
  */
 const bezierStart = (p0: number, p1: number, p2: number, p3: number): number =>
-  p0 + 0 * p1 + 0 * p2 + 0 * p3;
+  1 * p0 + 0 * p1 + 0 * p2 + 0 * p3;
 
 /**
  * Value of {@link bezierCoordinate} at `t = 1`, without the powers; see
@@ -492,7 +524,7 @@ const bezierStart = (p0: number, p1: number, p2: number, p3: number): number =>
  * @returns The coordinate at the end of the segment
  */
 const bezierEnd = (p0: number, p1: number, p2: number, p3: number): number =>
-  0 * p0 + 0 * p1 + 0 * p2 + p3;
+  0 * p0 + 0 * p1 + 0 * p2 + 1 * p3;
 
 /**
  * Finds the value of a multi-segment bezier curve at a given progress.
