@@ -514,3 +514,23 @@ describe('values of several runs', () => {
     assert.equal(first.x, 0);
   });
 });
+
+test('two tweens of one node cannot write into an inherited function', () => {
+  const inherited = Object.prototype.toString as unknown as Record<string, unknown>;
+  const from = JSON.parse('{"toString[a]": 5, "x": 1}') as object;
+  const to = JSON.parse('{"toString[a]": 5, "x": 1}') as object;
+  const node = { nodeType: 1 } as unknown as Element;
+  try {
+    // The first one used to leave a copy of the function on the shared object,
+    // and the path of the second one then led into it
+    new Tween(node, { x: 0 }).to(to, 10).start(0).update(5);
+    new Tween(node, from).to({ x: 5 }, 10).start(0).update(5);
+    assert.deepEqual(Object.keys(inherited), []);
+    // Also when the copy comes from somewhere else
+    const copy = { toString: Object.prototype.toString, ...from };
+    new Tween(copy).to({ x: 5 }, 10).start(0).update(5);
+    assert.deepEqual(Object.keys(inherited), []);
+  } finally {
+    delete inherited.NaN;
+  }
+});

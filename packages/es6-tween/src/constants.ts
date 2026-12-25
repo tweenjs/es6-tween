@@ -1042,7 +1042,10 @@ const canEnter = (
   value: TweenValue
 ): value is TweenContainer =>
   isContainer(value) ||
-  (typeof value === 'function' && Object.hasOwn(target, key));
+  (typeof value === 'function' &&
+    Object.hasOwn(target, key) &&
+    // A copy of an inherited function is that function, not one of its own
+    value !== (Object.getPrototypeOf(target) as TweenRecord | null)?.[key]);
 
 /**
  * Highest list index a path may reach past the end of a list. Copying and

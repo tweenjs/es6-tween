@@ -1500,6 +1500,11 @@ class Tween<
           !end.isString &&
           !Array.isArray(start)
         ) {
+          if (typeof start === 'function') {
+            // An inherited method: `{toString: [1, 2]}` must not make it a
+            // value of the object
+            continue;
+          }
           const interpolate =
             typeof _interpolationFunction === 'function'
               ? _interpolationFunction
