@@ -225,7 +225,7 @@ const inherited = Object.prototype as unknown as Record<string, unknown>;
  * @param name - Key of the options object
  * @returns `false` for the names every object inherits
  */
-const isOption = (name: string): boolean => {
+export const isOption = (name: string): boolean => {
   // The documented options need no lookup, which is most of the cost
   switch (name) {
     case 'duration':

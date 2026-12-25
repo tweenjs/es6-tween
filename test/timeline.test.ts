@@ -248,7 +248,13 @@ describe('Timeline', () => {
   });
 
   it('ignores default keys that name no option', () => {
-    for (const key of ['constructor', '__defineGetter__', '__proto__']) {
+    for (const key of [
+      'constructor',
+      '__defineGetter__',
+      '__proto__',
+      'toString',
+      'hasOwnProperty'
+    ]) {
       const params = JSON.parse(`{"startTime":0,"${key}":1}`);
       const tl = new Timeline(params).add(make(100).tween);
       assert.equal(tl._tweens.length, 1, key);
