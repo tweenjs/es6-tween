@@ -209,6 +209,35 @@ const getTypeFromString = function (v: unknown): unknown {
 };
 
 /**
+ * Removes the options that would throw on every frame, which stops the tweens
+ * of all later elements too: a listener that is not a function, and a `null`
+ * easing. Neither can do anything useful.
+ *
+ * @param opts - Parsed options
+ */
+const dropBrokenOptions = function (opts: RawOptions): void {
+  for (const name of ['on', 'once']) {
+    const value = opts[name];
+    // `[event, listener]`; a missing or `null` listener registers nothing
+    if (
+      Array.isArray(value) &&
+      value[1] != null &&
+      typeof value[1] !== 'function'
+    ) {
+      delete opts[name];
+      console.warn(
+        `es6tween-parser-html: dropped \`${name}\`, its listener is not a function`
+      );
+    }
+  }
+  const { easing } = opts;
+  if ((Array.isArray(easing) ? easing[0] : easing) === null) {
+    delete opts.easing;
+    console.warn('es6tween-parser-html: dropped `easing`, it is `null`');
+  }
+};
+
+/**
  * Parses every option in place.
  *
  * @param opts - Raw options
@@ -218,6 +247,7 @@ const parseOptions = function (opts: RawOptions): TweenOptions {
   for (const p in opts) {
     opts[p] = getTypeFromString(opts[p]);
   }
+  dropBrokenOptions(opts);
   return opts as TweenOptions;
 };
 

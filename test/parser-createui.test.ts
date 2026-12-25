@@ -294,12 +294,12 @@ await test('a `null` inside a path does not throw', { skip }, async () => {
   selectors.set('*', [
     new Stub('div', {
       'anim-to': '{"x":1}',
-      'anim-opts': '{"easing":"Custom.none.In"}'
+      'anim-opts': '{"value":"Custom.none.In"}'
     })
   ]);
   parser.parseAttributes();
   delete table.Custom;
-  assert.equal(calls[0]?.opts.easing, null);
+  assert.equal(calls[0]?.opts.value, null);
 });
 
 await test('`on` and `emit` in markup cannot pollute', { skip }, async () => {
@@ -327,6 +327,23 @@ await test('`on` and `emit` in markup cannot pollute', { skip }, async () => {
       delete (Object.prototype as Record<string, unknown>)[key];
     }
   }
+});
+
+await test('options that would stop the frame loop are dropped', { skip }, async () => {
+  const { parser, calls } = await load();
+  selectors.set('*', [
+    new Stub('div', {
+      'anim-to': '{"x":1}',
+      'anim-opts': '{"on":"start,x","once":"update,zz.In","easing":null}'
+    }),
+    new Stub('div', {
+      'anim-to': '{"x":1}',
+      'anim-opts': '{"on":"start,Linear.None.In","easing":"word"}'
+    })
+  ]);
+  assert.equal(warnings(() => parser.parseAttributes()).length, 3);
+  assert.deepEqual(Object.keys(calls[0]?.opts as object), []);
+  assert.deepEqual(Object.keys(calls[1]?.opts as object), ['on', 'easing']);
 });
 
 await test('`<form>` and `<select>` are animated as one', { skip }, async () => {
