@@ -120,7 +120,7 @@ export interface CSSRenderer extends TweenRenderer<RenderState> {
 const doc: Document | undefined =
   typeof document !== 'undefined' ? document : undefined;
 
-let HYPEN_PREFIX: string | null = null;
+let HYPEN_PREFIX = '';
 const Prefixes = ['Webkit', 'Moz', 'Ms', 'ms', 'O'];
 const Property = 'Transform';
 let _isSetPropertySupported = false;
@@ -132,15 +132,11 @@ if (!doc || !doc.createElement) {
   s = el.style;
   _isSetPropertySupported =
     'setProperty' in s && typeof s.setProperty === 'function';
-  if (Property in s) {
-    HYPEN_PREFIX = ''; // Modern prefix-free browsers
-  } else {
-    for (let i = 0, len = Prefixes.length; i < len; i++) {
-      const pref = Prefixes[i] as string;
-      if (pref + Property in s) {
-        HYPEN_PREFIX = pref;
-        break;
-      }
+  for (let i = 0, len = Prefixes.length; i < len; i++) {
+    const pref = Prefixes[i] as string;
+    if (pref + Property in s) {
+      HYPEN_PREFIX = pref;
+      break;
     }
   }
 }
@@ -148,13 +144,20 @@ if (!doc || !doc.createElement) {
 /**
  * Adds the vendor prefix to a style property when the browser needs it.
  *
+ * The plain name wins: browsers keep `Webkit` aliases of standard properties,
+ * and the tweened values are renamed to the name returned here.
+ *
  * @param property - camelCase style property
- * @returns The prefixed property if supported, the property itself otherwise
+ * @returns The prefixed property if only that one is supported, the property
+ * itself otherwise
  */
 const computePrefix = function (property: string): string {
+  if (!s || property in s) {
+    return property;
+  }
   const propPrefixed =
-    String(HYPEN_PREFIX) + property.charAt(0).toUpperCase() + property.substr(1);
-  return s && propPrefixed in s ? propPrefixed : property;
+    HYPEN_PREFIX + property.charAt(0).toUpperCase() + property.substr(1);
+  return propPrefixed in s ? propPrefixed : property;
 };
 
 /** `prefixCache` is emptied when it reaches this many entries. */
@@ -174,7 +177,8 @@ const prefixCache: Map<string, string> = new Map();
  * computing it once per property name.
  *
  * @param property - camelCase style property
- * @returns The prefixed property if supported, the property itself otherwise
+ * @returns The prefixed property if only that one is supported, the property
+ * itself otherwise
  */
 const _prefix = function (property: string): string {
   let prefixed = prefixCache.get(property);
@@ -284,7 +288,7 @@ const StaticProperty: Record<string, true> = {
 };
 
 /** What `update()` does with a property that is not a plugin. */
-type PropKind = 1 | 2 | 3 | 4;
+type PropKind = 1 | 2 | 3 | 4 | 5;
 /** `PropKind`: skipped (transform functions and renderer options). */
 const KIND_SKIP = 1;
 /** `PropKind`: CSS filter function. */
@@ -293,6 +297,11 @@ const KIND_FILTER = 2;
 const KIND_SCROLL = 3;
 /** `PropKind`: SVG attribute. */
 const KIND_ATTR = 4;
+/**
+ * `PropKind`: the `perspective` style. Only its `Webkit` alias takes a number
+ * without a unit, so numbers get one.
+ */
+const KIND_PERSPECTIVE = 5;
 
 /**
  * Builds a prototype-less lookup table.
@@ -327,7 +336,8 @@ const PropKinds: Record<string, PropKind> = table<PropKind>(
       k,
       KIND_SCROLL
     ]),
-    Object.keys(AttrProperty).map((k): [string, PropKind] => [k, KIND_ATTR])
+    Object.keys(AttrProperty).map((k): [string, PropKind] => [k, KIND_ATTR]),
+    [['perspective', KIND_PERSPECTIVE]]
   )
 );
 
@@ -437,6 +447,22 @@ const isPristineDefaultOrder = function (order: string[]): boolean {
     }
   }
   return true;
+};
+
+/**
+ * Builds the perspective function of a transform. The standard `transform`
+ * needs a unit here; only `WebkitTransform` does without.
+ *
+ * @param value - Tweened `transformPerspective`
+ * @param pxsfx - Unit of lengths
+ * @returns The perspective, followed by a space
+ */
+const perspectivePart = function (value: unknown, pxsfx: Suffix): string {
+  return (
+    'perspective(' +
+    (typeof value === 'number' && pxsfx !== 0 ? value + pxsfx : String(value)) +
+    ') '
+  );
 };
 
 /**
@@ -835,6 +861,8 @@ const CSSPlugin: CSSRenderer = {
         node[p as 'scrollTop' | 'scrollLeft'] = Number(value);
       } else if (kind === KIND_ATTR) {
         node.setAttribute(p, String(value));
+      } else if (kind === KIND_PERSPECTIVE) {
+        _style[p] = typeof value === 'number' ? value + 'px' : value;
       } else if ((desc & DESC_CUSTOM) !== 0 && _isSetPropertySupported) {
         _style.setProperty(p, String(value));
       } else {
@@ -847,7 +875,7 @@ const CSSPlugin: CSSRenderer = {
       // with named loads (cheaper than keyed loads of mostly-missing names).
       const { transformPerspective, x, y, z } = style;
       if (transformPerspective !== undefined) {
-        transform += 'perspective(' + String(transformPerspective) + ') ';
+        transform += perspectivePart(transformPerspective, pxsfx);
       }
       if (x !== undefined || y !== undefined || z !== undefined) {
         transform += translatePart(x, y, z, is3DNode, pxsfx);
@@ -915,8 +943,8 @@ const CSSPlugin: CSSRenderer = {
               );
               scaleSet = true;
             }
-          } else if (p === 'transformPerspective') {
-            transform += 'perspective(' + String(style[p]) + ') ';
+          } else if (p === 'transformPerspective' || p === 'perspective') {
+            transform += perspectivePart(style[p], pxsfx);
           } else if (p === 'rotate' || p === 'rotateZ') {
             transform += rotatePart(p, style[p], degsfx);
           } else {

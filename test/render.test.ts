@@ -80,7 +80,8 @@ const createStyle = (): Values => {
     'filter',
     'WebkitFilter',
     'display',
-    'visibility'
+    'visibility',
+    'WebkitTextStrokeWidth'
   ]) {
     style[name] = '';
   }
@@ -242,8 +243,8 @@ await test('Render: each kind of property has its own write', { skip }, () => {
       '@cx=4.25',
       'scrollTop=7',
       'color=rgb(1,2,3)',
-      'WebkitTransform=translate3d(1px,0px,0px) ',
-      'WebkitFilter=blur(2px) sepia(0.5) '
+      'transform=translate3d(1px,0px,0px) ',
+      'filter=blur(2px) sepia(0.5) '
     ]
   );
 });
@@ -271,7 +272,7 @@ await test('Render: values are truncated, and written back', { skip }, () => {
     'bottom=-10',
     'width=5',
     'height=5.7',
-    'WebkitTransform=translate3d(1.2px,0px,0px) scale3d(1.234,1.234,1.234) ' +
+    'transform=translate3d(1.2px,0px,0px) scale3d(1.234,1.234,1.234) ' +
       'rotateX(1.23456) rotateZ(1.23deg) skewX(NaN) '
   ]);
   assert.equal(host.object.x, 1.2);
@@ -279,7 +280,7 @@ await test('Render: values are truncated, and written back', { skip }, () => {
   // Quirk: truncation goes through 32-bit integers
   assert.deepEqual(render([['left', 2 ** 31]]), ['left=-2147483648']);
   assert.deepEqual(render([['x', 214748364.8]]), [
-    'WebkitTransform=translate3d(-214748364.8px,0px,0px) '
+    'transform=translate3d(-214748364.8px,0px,0px) '
   ]);
 });
 
@@ -290,20 +291,20 @@ await test('Render: transform families and default order', { skip }, () => {
       ['scaleY', 3],
       ['scaleX', 2]
     ]),
-    ['WebkitTransform=scale3d(2,3,1) ']
+    ['transform=scale3d(2,3,1) ']
   );
   assert.deepEqual(
     render([
       ['scaleX', 2],
       ['scale', 4]
     ]),
-    ['WebkitTransform=scale3d(2,4,4) ']
+    ['transform=scale3d(2,4,4) ']
   );
   assert.deepEqual(render([['scaleY', 3]]), [
-    'WebkitTransform=scale3d(1,3,1) '
+    'transform=scale3d(1,3,1) '
   ]);
   assert.deepEqual(render([['scaleZ', 2]]), [
-    'WebkitTransform=scale3d(1,1,2) '
+    'transform=scale3d(1,1,2) '
   ]);
   assert.deepEqual(
     render([
@@ -315,13 +316,13 @@ await test('Render: transform families and default order', { skip }, () => {
       ['transformPerspective', 400]
     ]),
     [
-      'WebkitTransform=perspective(400) translate3d(0px,0px,3px) rotateY(5) ' +
+      'transform=perspective(400px) translate3d(0px,0px,3px) rotateY(5) ' +
         'rotate(1turn) skewY(2) skew(1deg) '
     ]
   );
   assert.deepEqual(render([['x', undefined]]), []);
   assert.deepEqual(render([['y', null]]), [
-    'WebkitTransform=translate3d(0px,0px,0px) '
+    'transform=translate3d(0px,0px,0px) '
   ]);
 });
 
@@ -339,7 +340,7 @@ await test('Render: custom transform order', { skip }, () => {
       { transformOrder: order }
     ),
     [
-      'WebkitTransform=rotate(3deg) translate(4px) translate3d(1px,2px,0px) ' +
+      'transform=rotate(3deg) translate(4px) translate3d(1px,2px,0px) ' +
         'scale3d(1,1,5) '
     ]
   );
@@ -358,7 +359,7 @@ await test('Render: custom order writes one scale, at its first name', { skip },
       ],
       { transformOrder: ['scaleY', 'rotate', 'scaleX'] }
     ),
-    ['WebkitTransform=scale3d(2,3,5) rotate(4deg) ']
+    ['transform=scale3d(2,3,5) rotate(4deg) ']
   );
 });
 
@@ -381,7 +382,7 @@ await test('Render: a mutated default order is honoured', { skip }, () => {
     writes.length = 0;
     loaded!.renderer.update.call(host, host.object, 0.5);
     assert.deepEqual(writes, [
-      'WebkitTransform=rotate(2deg) translate3d(1px,0px,0px) '
+      'transform=rotate(2deg) translate3d(1px,0px,0px) '
     ]);
   } finally {
     order.splice(0, order.length, ...saved);
@@ -440,8 +441,8 @@ await test('Render: init and setOrigin', { skip }, () => {
     'transformOrigin=50% 10px',
     'display=block',
     'display=block',
-    'WebkitTransformOrigin=50% 10px',
-    'WebkitTransformOrigin=50% 10px'
+    'transformOrigin=50% 10px',
+    'transformOrigin=50% 10px'
   ]);
   assert.equal(host.smoothOriginPrepend, 'translate3d(100px,10px, 0px) ');
   assert.equal(host.transformOrigin, '50% 10px');
@@ -453,17 +454,41 @@ await test('Render: init and setOrigin', { skip }, () => {
   assert.equal(loaded!.renderer.init.call(noEnd, object, {}, null), false);
 });
 
-await test('Render: prefixed names replace plain ones', { skip }, () => {
-  // Quirk: the renderer looks for `Transform` (capital T), which no browser
-  // has, so the `Webkit` names win even where the plain ones are supported,
-  // and the tweened object is renamed too
+await test('Render: plain names win over prefixed ones', { skip }, () => {
+  // The stub style knows both, as browsers do: nothing is renamed
   const host = prepare([
     ['filter', 'none'],
     ['opacity', 1]
   ]);
-  assert.deepEqual(Object.keys(host.object), ['opacity', 'WebkitFilter']);
+  assert.deepEqual(Object.keys(host.object), ['filter', 'opacity']);
   loaded!.renderer.update.call(host, host.object, 0.5);
-  assert.deepEqual(writes.slice(-2), ['opacity=1', 'WebkitFilter=none']);
+  assert.deepEqual(writes.slice(-2), ['filter=none', 'opacity=1']);
+  // Only the prefixed name exists: it is used
+  assert.deepEqual(render([['textStrokeWidth', '2px']]), [
+    'WebkitTextStrokeWidth=2px'
+  ]);
+});
+
+await test('Render: numeric perspectives get a unit', { skip }, () => {
+  // Without one, only the `Webkit` aliases accept them
+  assert.deepEqual(
+    render([
+      ['perspective', 400],
+      ['transformPerspective', 300.5]
+    ]),
+    ['perspective=400px', 'transform=perspective(300.5px) ']
+  );
+  assert.deepEqual(
+    render([
+      ['perspective', '40em'],
+      ['transformPerspective', '30em']
+    ]),
+    ['perspective=40em', 'transform=perspective(30em) ']
+  );
+  assert.deepEqual(
+    render([['perspective', 400]], { transformOrder: ['perspective'] }),
+    ['perspective=400px', 'transform=perspective(400px) ']
+  );
 });
 
 await test('Render: names of Object.prototype members', { skip }, () => {
@@ -525,6 +550,6 @@ await test('Render: registered renderer draws a tween', { skip }, () => {
   update(250);
   assert.deepEqual(writes, [
     'opacity=0.25',
-    'WebkitTransform=translate3d(25px,0px,0px) '
+    'transform=translate3d(25px,0px,0px) '
   ]);
 });
