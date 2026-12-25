@@ -256,10 +256,24 @@ test('Utils.CatmullRom by type', () => {
   );
 });
 
-test('quirk: CatmullRom on split strings throws', () => {
+test('CatmullRom on split strings', () => {
   const v = split('1px', '2px', '3px');
-  assert.throws(() => CatmullRom(v, 0.3, '1px'), TypeError);
-  assert.throws(() => CatmullRom(v, 0.3), TypeError);
+  assert.equal(CatmullRom(v, 0, '1px'), '1px');
+  assert.equal(CatmullRom(v, 0.5), '2px');
+  assert.equal(CatmullRom(v, 1, '1px'), '3px');
+  assert.equal(
+    CatmullRom(v, 0.3, '1px'),
+    `${CatmullRom([1, 2, 3], 0.3)}px`
+  );
+  const colours = split('rgb(0,0,0)', 'rgb(5,7,9)');
+  assert.equal(CatmullRom(colours, 0.5), 'rgb(2,3,4)');
+  const object = { width: '1px' };
+  const tween = new Tween(object)
+    .to({ width: ['2px', '3px'] }, 100)
+    .interpolation(CatmullRom)
+    .start(0);
+  tween.update(50);
+  assert.equal(object.width, '2px');
 });
 
 test('Utils.Reset zeroes numbers in place', () => {

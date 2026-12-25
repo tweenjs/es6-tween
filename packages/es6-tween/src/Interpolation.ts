@@ -370,6 +370,10 @@ const Interpolation: InterpolationCollection = {
             }
             return STRING_BUFFER;
           }
+          // Split strings without that marker, with no buffer to write into
+          if (!Array.isArray(v) && p0List.isString) {
+            return catmullRomString(p0List, b1, b2, b3, t);
+          }
           const out = v as TweenContainer;
           const outBag = bag(out);
           const catmullRom = Interpolation.Utils.CatmullRom;
@@ -570,6 +574,44 @@ function linearString(
             ? a + (Number(b) - a) * t
             : b;
     if (isColourChannel(from, i, t > 0 && t < 1)) {
+      currentValue = Number(currentValue) | 0;
+    }
+    STRING_BUFFER += currentValue;
+  }
+  return STRING_BUFFER;
+}
+
+/**
+ * Split-string branch of `Utils.CatmullRom`: interpolates the numeric tokens
+ * and joins everything. Text tokens come from the segment's start at `t === 0`
+ * and from its end otherwise, as in `Linear`.
+ *
+ * @param p0 - Tokens before the segment
+ * @param p1 - Tokens at the start of the segment
+ * @param p2 - Tokens at the end of the segment
+ * @param p3 - Tokens after the segment
+ * @param t - Progress within the segment
+ * @returns The joined string
+ */
+function catmullRomString(
+  p0: TweenList,
+  p1: TweenRecord,
+  p2: TweenRecord,
+  p3: TweenRecord,
+  t: number
+): string {
+  let STRING_BUFFER = '';
+  const catmullRom = Interpolation.Utils.CatmullRom;
+  const start = p1 as unknown as TweenList;
+  for (let i = 0, len = start.length; i < len; i++) {
+    const a = start[i];
+    let currentValue: TweenValue =
+      typeof a === 'number'
+        ? catmullRom(p0[i], a, p2[i], p3[i], t)
+        : t === 0
+          ? a
+          : p2[i];
+    if (isColourChannel(start, i, true)) {
       currentValue = Number(currentValue) | 0;
     }
     STRING_BUFFER += currentValue;
