@@ -244,7 +244,10 @@ await test('a bad element is warned about and skipped', { skip }, async () => {
     new Stub('div', { 'anim-to': '{' })
   ];
   const good = new Stub('div', { 'anim-to': '{"x":1}' });
-  selectors.set('*', [...bad, good]);
+  // Also the last element of the page: the scan must end after it
+  const last = new Stub('div', { 'anim-from': 'x' });
+  selectors.set('*', [...bad, good, last]);
+  bad.push(last);
   const seen = warnings(() => parser.parseAttributes());
   assert.deepEqual(
     calls.map((c) => c.elem),

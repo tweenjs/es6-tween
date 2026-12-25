@@ -375,28 +375,22 @@ const parseAttribute = function <V>(json: string | null): V | null {
 };
 
 /**
- * Runs the animation declared on one element, if any.
+ * Creates the tweens of one animated element.
  *
- * @param originalTarget - Element of the page
+ * @param originalTarget - Element that declares the animation
+ * @param attributes - Where its attributes are read from
+ * @param _from - Parsed `anim-from`
+ * @param _to - Parsed `anim-to`
+ * @param rawOpts - Parsed `anim-opts`
  */
-const parseElement = function (originalTarget: Element): void {
-  const attributes = attributesOf(originalTarget);
-  // Parsed in the same order as always, so the same attribute throws
-  // first; `anim-on` and `anim-target` are only read for animated elements
-  const _from = parseAttribute<TweenValues>(
-    attributes.getAttribute(AttrInfo.from)
-  );
-  const _to = parseAttribute<TweenValues>(
-    attributes.getAttribute(AttrInfo.to)
-  );
-  const rawOpts = parseAttribute<RawOptions>(
-    attributes.getAttribute(AttrInfo.opts)
-  );
-
-  if (!_from && !_to) {
-    return;
-  }
-
+const animate = function (
+  originalTarget: Element,
+  attributes: Pick<Element, 'getAttribute'>,
+  _from: TweenValues | null,
+  _to: TweenValues | null,
+  rawOpts: RawOptions | null
+): void {
+  // Only read for animated elements
   const attrOn = attributes.getAttribute(AttrInfo.onEv);
   const attrTarget = attributes.getAttribute(AttrInfo.targ);
   const elem: Target | null = attrTarget
@@ -434,18 +428,42 @@ export function parseAttributes(): void {
     document,
     '*'
   );
-  for (let i = 0, len = allElem.length; i < len; i++) {
-    const originalTarget = allElem[i] as Element;
-    // The attributes may be user content: one bad element must not stop the
-    // others, or fail the import that runs this scan
+  // The attributes may be user content: one bad element must not stop the
+  // others, or fail the import that runs this scan. The `try` is around the
+  // whole loop, which is entered again after a failure: most elements have no
+  // animation, and this keeps their cost to three attribute reads
+  let i = 0;
+  const len = allElem.length;
+  while (i < len) {
     try {
-      parseElement(originalTarget);
+      for (; i < len; i++) {
+        const originalTarget = allElem[i] as Element;
+        const attributes =
+          typeof originalTarget.getAttribute === 'function'
+            ? originalTarget
+            : attributesOf(originalTarget);
+        // Parsed in the same order as always, so the same attribute throws
+        // first
+        const _from = parseAttribute<TweenValues>(
+          attributes.getAttribute(AttrInfo.from)
+        );
+        const _to = parseAttribute<TweenValues>(
+          attributes.getAttribute(AttrInfo.to)
+        );
+        const rawOpts = parseAttribute<RawOptions>(
+          attributes.getAttribute(AttrInfo.opts)
+        );
+        if (_from || _to) {
+          animate(originalTarget, attributes, _from, _to, rawOpts);
+        }
+      }
     } catch (error) {
       console.warn(
         'es6tween-parser-html: skipped an element whose animation failed',
-        originalTarget,
+        allElem[i],
         error
       );
+      i++;
     }
   }
 }
