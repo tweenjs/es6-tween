@@ -570,6 +570,53 @@ const rotatePart = function (
 
 const transformProp = _prefix('transform');
 const filterProp = _prefix('filter');
+const transformOriginProp = _prefix('transformOrigin');
+
+/**
+ * Writes the `transform-origin` style of a node.
+ *
+ * @param node - Element being rendered
+ * @param origin - Origin as the user gave it
+ */
+const writeOriginStyle = function (
+  node: HTMLElement | SVGElement,
+  origin: string
+): void {
+  const style: StyleBag = node.style as CSSStyleDeclaration & StyleBag;
+  style[transformOriginProp] = origin;
+};
+
+/**
+ * Makes `origin` the transform origin of a tween, whatever it was before:
+ * starting with an origin and changing to it later give the same frames.
+ *
+ * @param state - Renderer state of the tween
+ * @param origin - Origin as `"x y"`
+ * @param resolve - Resolver of origin parts for the node
+ */
+const applyOrigin = function (
+  state: RenderState,
+  origin: string,
+  resolve: OriginResolver
+): void {
+  const parts = origin.split(' ').map(resolve);
+  const x = parts[0] as number;
+  const y = parts[1] as number;
+  const pxsfx = state.pxsfx;
+  state.originTweenX = x;
+  state.originTweenY = y;
+  if (state.isSVGNode) {
+    state.transformOrigin = parts;
+    state.smoothOriginPrepend = 'translate(' + x + ',' + y + ') ';
+    state.smoothOriginAppend = 'translate(' + -x + ',' + -y + ') ';
+    return;
+  }
+  state.transformOrigin = origin;
+  state.smoothOriginPrepend = state.is3DNode
+    ? 'translate3d(' + x + pxsfx + ',' + y + pxsfx + ', 0px) '
+    : 'translate(' + x + pxsfx + ',' + y + pxsfx + ') ';
+  writeOriginStyle(state.node, origin);
+};
 
 /**
  * Containers handed over by the core are viewed as plain property bags.
@@ -626,7 +673,6 @@ const CSSPlugin: CSSRenderer = {
     const clearProps = options.clearProps;
     this.roundProps = options.roundProps;
     const originOption = options.transformOrigin;
-    let transformOrigin: number[] | string | undefined = originOption;
     const isSVGNode = isSVGElement(node);
     const is3DNode = IS3D && !isSVGNode;
     const obj = Tween.object;
@@ -642,17 +688,12 @@ const CSSPlugin: CSSRenderer = {
     this.transformOrder = transformOrder;
 
     let transformOriginFunc: OriginResolver | undefined;
-    let originTweenX = 0;
-    let originTweenY = 0;
     const setTransformDOM = false;
 
     const pxsfx: Suffix = isSVGNode ? 0 : 'px';
     const degsfx: Suffix = isSVGNode ? 0 : 'deg';
-    let smoothOriginPrepend = '';
-    let smoothOriginAppend = '';
 
     const origin = !originOption && isSVGNode ? '0% 0%' : originOption;
-    transformOrigin = origin;
     if (origin) {
       if (isSVGNode && node instanceof SVGGraphicsElement) {
         const bbox = node.getBBox();
@@ -667,14 +708,6 @@ const CSSPlugin: CSSRenderer = {
           }
           return parseFloat(part);
         };
-        const resolved = origin.split(' ').map(transformOriginFunc);
-        transformOrigin = resolved;
-        originTweenX = resolved[0] as number;
-        originTweenY = resolved[1] as number;
-        smoothOriginPrepend =
-          'translate(' + originTweenX + ',' + originTweenY + ') ';
-        smoothOriginAppend =
-          'translate(' + -originTweenX + ',' + -originTweenY + ') ';
       } else if (node instanceof HTMLElement) {
         transformOriginFunc = function (part: string, i: number): number {
           if (part.indexOf('%') !== -1) {
@@ -685,43 +718,27 @@ const CSSPlugin: CSSRenderer = {
           }
           return parseFloat(part);
         };
-        const orig = origin.split(' ').map(transformOriginFunc);
-        node.style.transformOrigin = origin;
-        originTweenX = orig[0] as number;
-        originTweenY = orig[1] as number;
-        if (is3DNode) {
-          smoothOriginPrepend =
-            'translate3d(' +
-            originTweenX +
-            pxsfx +
-            ',' +
-            originTweenY +
-            pxsfx +
-            ', 0px) ';
-        } else {
-          smoothOriginPrepend =
-            'translate(' +
-            originTweenX +
-            pxsfx +
-            ',' +
-            originTweenY +
-            pxsfx +
-            ') ';
-        }
       }
-      this.transformOrigin = transformOrigin;
+      this.transformOrigin = origin;
       this.transformOriginFunc = transformOriginFunc;
     }
-    this.originTweenX = originTweenX;
-    this.originTweenY = originTweenY;
+    this.originTweenX = 0;
+    this.originTweenY = 0;
     this.is3DNode = is3DNode;
     this.isSVGNode = isSVGNode;
     this.pxsfx = pxsfx;
     this.degsfx = degsfx;
     this.setTransformDOM = setTransformDOM;
-    this.smoothOriginPrepend = smoothOriginPrepend;
-    this.smoothOriginAppend = smoothOriginAppend;
+    this.smoothOriginPrepend = '';
+    this.smoothOriginAppend = '';
     this.clearProps = clearProps;
+    if (origin && transformOriginFunc) {
+      applyOrigin(this, origin, transformOriginFunc);
+    } else if (origin !== undefined) {
+      // SVG elements without a box of their own are left to the browser, and
+      // an empty origin clears the style
+      writeOriginStyle(node, origin);
+    }
 
     const style: StyleBag = node.style as CSSStyleDeclaration & StyleBag;
 
@@ -758,7 +775,6 @@ const CSSPlugin: CSSRenderer = {
         End[prop] = null;
         delete End[prop];
       }
-      style[_prefix('transformOrigin')] = transformOrigin;
     }
     return this;
   },
@@ -767,51 +783,7 @@ const CSSPlugin: CSSRenderer = {
     if (!transformOriginFunc) {
       return this;
     }
-    const pxsfx = this.pxsfx;
-    const orig = origin.split(' ').map(transformOriginFunc);
-    const newX = orig[0] as number;
-    const newY = orig[1] as number;
-    if (this.isSVGNode) {
-      const current = Array.isArray(this.transformOrigin)
-        ? this.transformOrigin
-        : [0, 0];
-      const oldX = current[0] as number;
-      const oldY = current[1] as number;
-      const diffX = newX - oldX;
-      const diffY = newY - oldY;
-      const xOrig = oldX + diffX;
-      const yOrig = oldY + diffY;
-      this.transformOrigin = [xOrig, yOrig];
-      this.originTweenX = newX + Math.abs(xOrig - oldX);
-      this.originTweenY = newY + Math.abs(yOrig - oldY);
-      this.smoothOriginPrepend =
-        'translate(' + this.originTweenX + ',' + this.originTweenY + ')';
-      this.smoothOriginAppend = 'translate(' + -xOrig + ',' + -yOrig + ')';
-    } else {
-      this.originTweenX += newX;
-      this.originTweenY += newY;
-      this.transformOrigin = origin;
-      this.setTransformDOM = false;
-      if (this.is3DNode) {
-        this.smoothOriginPrepend =
-          'translate3d( ' +
-          this.originTweenX +
-          pxsfx +
-          ',' +
-          this.originTweenY +
-          pxsfx +
-          ',0px)';
-      } else {
-        this.smoothOriginPrepend =
-          'translate(' +
-          this.originTweenX +
-          pxsfx +
-          ',' +
-          this.originTweenY +
-          pxsfx +
-          ')';
-      }
-    }
+    applyOrigin(this, origin, transformOriginFunc);
     return this;
   },
   translateDecimal: 10,

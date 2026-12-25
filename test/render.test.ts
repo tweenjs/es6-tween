@@ -455,22 +455,45 @@ await test('Render: clearProps applies to the last frame', { skip }, () => {
 
 await test('Render: init and setOrigin', { skip }, () => {
   const host = prepare([['display', 'block']], { transformOrigin: '50% 10px' });
-  // Quirk: the origin is written again for every static property of the style
   assert.deepEqual(writes, [
     'transformOrigin=50% 10px',
     'display=block',
-    'display=block',
-    'transformOrigin=50% 10px',
-    'transformOrigin=50% 10px'
+    'display=block'
   ]);
   assert.equal(host.smoothOriginPrepend, 'translate3d(100px,10px, 0px) ');
   assert.equal(host.transformOrigin, '50% 10px');
-  // Quirk: added to the previous origin, and formatted differently
-  loaded!.renderer.setOrigin.call(host, '10px 0%');
-  assert.equal(host.smoothOriginPrepend, 'translate3d( 110px,10px,0px)');
   const object: Values = {};
   const noEnd: Host = { node: new StubHTML(), object };
   assert.equal(loaded!.renderer.init.call(noEnd, object, {}, null), false);
+});
+
+await test('Render: no origin, no origin write', { skip }, () => {
+  prepare([['x', 1]]);
+  assert.deepEqual(writes, []);
+  prepare([['x', 1]], {}, new StubSVG());
+  assert.deepEqual(writes, []);
+  prepare([['x', 1]], { transformOrigin: '' });
+  assert.deepEqual(writes, ['transformOrigin=']);
+});
+
+await test('Render: setOrigin gives what starting with it gives', { skip }, () => {
+  for (const create of [() => new StubHTML(), () => new StubSVG()]) {
+    const changed = prepare([['x', 5]], { transformOrigin: '50% 10px' }, create());
+    // Twice: the origins must not add up
+    for (const origin of ['30px 40%', '10px 0%', '10px 0%']) {
+      const started = prepare([['x', 5]], { transformOrigin: origin }, create());
+      const wanted = writes.slice();
+      loaded!.renderer.update.call(started, started.object, 0.5);
+      const frame = writes.slice(wanted.length);
+      writes.length = 0;
+      loaded!.renderer.setOrigin.call(changed, origin);
+      assert.deepEqual(writes, wanted);
+      writes.length = 0;
+      loaded!.renderer.update.call(changed, changed.object, 0.5);
+      assert.deepEqual(writes, frame);
+      assert.deepEqual(changed.transformOrigin, started.transformOrigin);
+    }
+  }
 });
 
 await test('Render: plain names win over prefixed ones', { skip }, () => {
