@@ -37,6 +37,7 @@ const load = async (name: string): Promise<Plugin> =>
         )) as { default: Plugin }
       ).default;
 
+const transform = await load('transform');
 const typer = await load('typer');
 delete globals.window;
 /** A plug-in hook called with any state and arguments. */
@@ -45,6 +46,16 @@ type Hook = (this: object, ...args: unknown[]) => unknown;
 /** Calls a hook the way the core does. */
 const call = (hook: unknown, state: object, ...args: unknown[]): unknown =>
   (hook as Hook).apply(state, args);
+
+await test('transform measures a numeric y origin from the top', { skip }, () => {
+  const state: Record<string, unknown> = {
+    node: new Svg(),
+    object: {},
+    _valuesEnd: { transformOrigin: [1, 2] }
+  };
+  call(transform.init, state);
+  assert.deepEqual([state.cx, state.cy], [4, 9]);
+});
 
 await test('typer options without text keep the text', { skip }, () => {
   const cases: [unknown, unknown, string][] = [

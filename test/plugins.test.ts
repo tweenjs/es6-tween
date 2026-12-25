@@ -147,7 +147,6 @@ await test('transform builds HTML and SVG strings', { skip }, () => {
     '50% 50%',
     'translate3d(0px,0px,7px) rotate(0deg) '
   ]);
-  // A numeric `y` origin is added to the left edge: present behaviour
   assert.deepEqual(
     run(
       new StubSvgElement(),
@@ -157,7 +156,7 @@ await test('transform builds HTML and SVG strings', { skip }, () => {
     [
       undefined,
       undefined,
-      'transform=translate(-214748364.8,1) rotate(90 4 5) '
+      'transform=translate(-214748364.8,1) rotate(90 4 9) '
     ]
   );
 });

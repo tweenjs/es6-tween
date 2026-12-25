@@ -80,7 +80,7 @@ const getBBox = function (
         : left + width / 2;
   let oy =
     typeof y === 'number'
-      ? left + y
+      ? top + y
       : typeof y === 'string' && y.indexOf('%') > -1
         ? top + height * (parseFloat(y) / 100)
         : top + height / 2;
