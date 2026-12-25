@@ -109,14 +109,8 @@ await test('attr reads missing start values and writes strings', { skip }, () =>
     constructor: 4,
     onclick: 'f()'
   });
-  // Transform and plug-in names are skipped; event handlers are not
-  assert.deepEqual(node.writes, [
-    'r=1.5',
-    'fill=null',
-    'x=1',
-    'constructor=4',
-    'onclick=f()'
-  ]);
+  // Transform and plug-in names and event handlers are skipped
+  assert.deepEqual(node.writes, ['r=1.5', 'fill=null', 'x=1', 'constructor=4']);
 });
 
 await test('css copies values to the style', { skip }, () => {

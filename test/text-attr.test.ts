@@ -61,6 +61,88 @@ const written = (attrs: object, localName = 'a'): string[] => {
   return names;
 };
 
+await test('attr never writes event handlers or srcdoc', { skip }, () => {
+  assert.deepEqual(
+    written({ onclick: 'a()', OnError: 'a()', ONLOAD: 1, SrcDoc: 'x', r: 1 }),
+    ['r']
+  );
+});
+
+await test('attr never writes script URLs', { skip }, () => {
+  const urls = [
+    'javascript:a()',
+    ' \u0000JavaScript:a()',
+    'java\tscr\nip\rt:a()',
+    'j\u007fava\u0085script :a()',
+    'data:text/html,<script>a()</script>',
+    'DATA: Text/HTML;base64,PHA+',
+    'data:application/xhtml+xml,x'
+  ];
+  const names = [
+    'href',
+    'HREF',
+    'xlink:href',
+    'xl:href',
+    'src',
+    'action',
+    'formAction',
+    'data',
+    'to',
+    'from',
+    'by',
+    'values'
+  ];
+  for (const url of urls) {
+    for (const name of names) {
+      assert.deepEqual(written({ [name]: url }), [], `${name} ${url}`);
+    }
+  }
+  assert.deepEqual(written({ values: '#a; javascript:a()' }), []);
+});
+
+await test('attr blocks every URL of a script element', { skip }, () => {
+  for (const name of ['src', 'href', 'xlink:href']) {
+    assert.deepEqual(written({ [name]: '/a.js' }, 'script'), []);
+    assert.deepEqual(written({ [name]: 'data:,a()' }, 'script'), []);
+  }
+});
+
+await test('attr blocks SVG and XML documents only where they run', { skip }, () => {
+  const src = { src: 'data:image/svg+xml,<svg/>' };
+  assert.deepEqual(written(src, 'img'), ['src']);
+  for (const element of ['iframe', 'frame', 'object', 'embed']) {
+    assert.deepEqual(written(src, element), []);
+  }
+});
+
+await test('attr keeps writing ordinary values', { skip }, () => {
+  const attrs = {
+    href: 'https://example.com/?q=javascript:',
+    src: 'data:image/png;base64,AA==',
+    action: '/javascript',
+    data: 'javascript',
+    title: 'javascript:a()',
+    'data-on': 'x',
+    values: '1;2;3',
+    d: 'M0 0',
+    constructor: 'c',
+    toString: 't'
+  };
+  assert.deepEqual(written(attrs), Object.keys(attrs));
+});
+
+await test('attr checks the string it writes', { skip }, () => {
+  let calls = 0;
+  const values: string[] = [];
+  const node = {
+    localName: 'a',
+    setAttribute: (_: string, v: string) => values.push(v)
+  };
+  const href = { toString: () => (calls++ ? 'javascript:a()' : '/ok') };
+  call(attr.update, { node }, { href });
+  assert.deepEqual(values, ['/ok']);
+});
+
 await test('css and attr skip only registered plug-in names', { skip }, () => {
   Plugins.marker = {};
   try {
