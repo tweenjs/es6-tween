@@ -216,3 +216,37 @@ describe('the first update', () => {
     assert.deepEqual(draws, [[{ x: 3 }, 0.5]]);
   });
 });
+
+describe('once', () => {
+  test('a listener that emits its own event runs once', () => {
+    const tween = new Tween({ x: 0 });
+    const calls: string[] = [];
+    tween.once('ping', () => {
+      calls.push('once');
+      tween.emit('ping');
+    });
+    tween.on('ping', () => calls.push('on'));
+    tween.emit('ping').emit('ping');
+    assert.deepEqual(calls, ['once', 'on', 'on']);
+  });
+
+  test('a listener that throws is removed as well', () => {
+    const tween = new Tween({ x: 0 });
+    let calls = 0;
+    tween.once('ping', () => {
+      calls++;
+      throw new Error('listener');
+    });
+    assert.throws(() => tween.emit('ping'), /listener/);
+    tween.emit('ping');
+    assert.equal(calls, 1);
+  });
+
+  test('a listener added inside fires in the same round', () => {
+    const tween = new Tween({ x: 0 });
+    let calls = 0;
+    tween.once('ping', () => void tween.on('ping', () => calls++));
+    tween.emit('ping');
+    assert.equal(calls, 1);
+  });
+});

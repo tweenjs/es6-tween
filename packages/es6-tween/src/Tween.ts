@@ -512,11 +512,22 @@ class Tween<
     const { _maxListener } = this;
     const slots = this._slots(event);
     const listener = erase(callback);
+    let fired = false;
     for (let i = 0; i < _maxListener; i++) {
       if (!slots[i]) {
         slots[i] = (arg1?: unknown, arg2?: unknown, arg3?: unknown): void => {
-          listener.call(this, arg1, arg2, arg3);
-          slots[i] = null;
+          // The listener may emit its own event
+          if (fired) {
+            return;
+          }
+          fired = true;
+          // The slot stays taken during the call, so that a listener added
+          // meanwhile goes behind this one and still fires in this round.
+          try {
+            listener.call(this, arg1, arg2, arg3);
+          } finally {
+            slots[i] = null;
+          }
         };
         break;
       }
