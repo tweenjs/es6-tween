@@ -1543,8 +1543,8 @@ class Tween<
           const startBag = bag(_valuesStart);
           const endBag = bag(_valuesEnd);
           for (const property in endBag) {
-            const end = endBag[property];
-            const start = startBag[property];
+            const end = readProperty(endBag, property);
+            const start = readProperty(startBag, property);
             if (typeof end === 'string' && typeof start === 'number') {
               startBag[property] = start + relative(end);
             }
