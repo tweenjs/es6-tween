@@ -446,7 +446,13 @@ class Timeline extends Tween<TweenRecord, TimelineEventMap> {
       const methods = item as unknown as Record<string, unknown>;
       for (const method in _defaultParams) {
         const fn = methods[method];
-        if (typeof fn === 'function') {
+        // Keys such as `constructor` or `__defineGetter__` (from JSON) name no
+        // option, and calling what `Object.prototype` or a class has there throws
+        if (
+          typeof fn === 'function' &&
+          method !== 'constructor' &&
+          fn !== (Object.prototype as unknown as Record<string, unknown>)[method]
+        ) {
           fn.call(item, _defaultParams[method]);
         }
       }
