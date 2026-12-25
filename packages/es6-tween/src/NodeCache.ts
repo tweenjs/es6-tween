@@ -1,5 +1,5 @@
 import { remove } from './core.ts';
-import type { TweenContainer } from './constants.ts';
+import type { TweenContainer, TweenRecord } from './constants.ts';
 import type { TweenNode } from './selector.ts';
 import type { AnyTween } from './Tween.ts';
 
@@ -13,6 +13,48 @@ export interface NodeCacheEntry {
   propNormaliseRequired: boolean;
   /** The overlap has been acknowledged by the later tween */
   normalisedProp?: boolean;
+}
+
+/**
+ * Tells whether a key leads from an object to its prototype or class, which it
+ * shares with other objects. `JSON.parse` creates such keys as ordinary own
+ * ones; nothing may be read from or written to a tweened object under them
+ * (CWE-1321).
+ *
+ * @param key - Property name
+ * @returns `true` for `__proto__`, `constructor` and `prototype`
+ */
+export const isUnsafeKey = (key: string): boolean =>
+  key === '__proto__' || key === 'constructor' || key === 'prototype';
+
+/**
+ * Copies values one level deep, without the keys refused by
+ * {@link isUnsafeKey}. Inherited values are copied too, because tweens
+ * animate everything a `for...in` loop finds.
+ *
+ * @param values - Values to copy; not changed
+ * @returns The copy
+ */
+export function safeCopy(values: TweenContainer): TweenContainer {
+  const from = values as TweenRecord;
+  if (Object.getPrototypeOf(values) === Object.prototype) {
+    // The usual case, and several times faster on V8 than the loop below.
+    // Spread copies an own `__proto__` as a key, it does not run the setter.
+    const plain: TweenRecord = { ...from };
+    for (const key in plain) {
+      if (isUnsafeKey(key)) {
+        delete plain[key];
+      }
+    }
+    return plain;
+  }
+  const copy = (Array.isArray(values) ? [] : {}) as TweenRecord;
+  for (const key in from) {
+    if (!isUnsafeKey(key)) {
+      copy[key] = from[key];
+    }
+  }
+  return copy;
 }
 
 /**
@@ -75,7 +117,12 @@ export default function NodeCache<O extends TweenContainer | null | undefined>(
       remove(storeID.tween);
     } else if (typeof object === 'object' && !!object && !!storeID.object) {
       const stored = storeID.object as Record<string, unknown>;
+      let unsafe = false;
       for (const prop in object) {
+        if (isUnsafeKey(prop)) {
+          unsafe = true;
+          continue;
+        }
         if (prop in stored) {
           if (tween._startTime === storeID.tween._startTime) {
             delete stored[prop];
@@ -84,7 +131,8 @@ export default function NodeCache<O extends TweenContainer | null | undefined>(
           }
         }
       }
-      Object.assign(storeID.object, object);
+      // `Object.assign` would run the setter behind an own `__proto__` key
+      Object.assign(storeID.object, unsafe ? safeCopy(object) : object);
     }
     return storeID.object;
   }

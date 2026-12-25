@@ -303,3 +303,61 @@ describe('times that are negative or no number', () => {
     assert.equal(object.x, 8);
   });
 });
+
+describe('keys that lead to a prototype or class', () => {
+  /**
+   * Parses end values, as an application does with foreign data.
+   *
+   * @param json - The values
+   * @returns The parsed object; `__proto__` is an own key of it
+   */
+  const parse = (json: string): object => JSON.parse(json) as object;
+  const PROTO_LIST = '{"x":10,"__proto__":[{"isAdmin":true},{"isAdmin":true}]}';
+
+  test('are not animated', () => {
+    class Item {
+      static limits: { max: number } = { max: 1 };
+      x = 0;
+    }
+    const shared = { pos: 1 };
+    const run = (object: object, json: string): void => {
+      const tween = new Tween(object).to(parse(json), 10).start(0);
+      tween.update(5);
+      tween.update(10);
+    };
+    run(Object.create(shared) as object, '{"__proto__":{"pos":9}}');
+    assert.deepEqual(shared, { pos: 1 });
+    const list = '[{"limits":{"max":0}},{"limits":{"max":9}}]';
+    run(new Item(), `{"constructor":${list}}`);
+    run(Item, `{"prototype":{"x":5},"constructor":${list}}`);
+    assert.deepEqual(Item.limits, { max: 1 });
+    const user = { x: 0 };
+    run(user, PROTO_LIST);
+    assert.equal(Reflect.get(user, 'isAdmin'), undefined);
+    assert.equal(Object.getPrototypeOf(user), Object.prototype);
+    assert.equal(user.x, 10);
+  });
+
+  test('are dropped from new targets of a running tween', () => {
+    const user = { x: 0 };
+    const tween = new Tween(user).to({ x: 1 }, 10).start(0);
+    tween.update(1);
+    tween.to(parse(PROTO_LIST), 10).update(5);
+    assert.equal(user.x, 5);
+    assert.equal(Object.getPrototypeOf(user), Object.prototype);
+  });
+
+  test('are dropped from start values joining those of a node', () => {
+    const node = { nodeType: 1 };
+    const { object } = new Tween(node, { x: 0 });
+    new Tween(node, parse('{"y":1,"__proto__":{"isAdmin":true}}'));
+    assert.deepEqual(object, { x: 0, y: 1 });
+    assert.equal(Object.getPrototypeOf(object), Object.prototype);
+  });
+
+  test('leave the values of the caller alone', () => {
+    const to = parse(PROTO_LIST);
+    new Tween({ x: 0 }).to(to, 10).start(0).update(5);
+    assert.equal(JSON.stringify(to), PROTO_LIST);
+  });
+});

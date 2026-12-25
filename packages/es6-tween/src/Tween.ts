@@ -12,7 +12,7 @@ import Interpolation, {
   type InterpolationFunction,
   type InterpolationInput
 } from './Interpolation.ts';
-import NodeCache, { cacheEntry } from './NodeCache.ts';
+import NodeCache, { cacheEntry, isUnsafeKey, safeCopy } from './NodeCache.ts';
 import Selector, { type SelectorInput, type TweenNode } from './selector.ts';
 import {
   decompose,
@@ -178,6 +178,21 @@ const erase = (listener: (...args: never) => unknown): AnyListener =>
  */
 const bag = (container: TweenContainer): TweenRecord =>
   container as TweenRecord;
+
+/**
+ * Drops the keys refused by `isUnsafeKey` from end values.
+ *
+ * @param values - End values; not changed
+ * @returns `values` itself, or a copy when it has such a key
+ */
+const withoutUnsafeKeys = (values: TweenContainer): TweenContainer => {
+  for (const key in values) {
+    if (isUnsafeKey(key)) {
+      return safeCopy(values);
+    }
+  }
+  return values;
+};
 
 /**
  * Reads one argument of an array-valued option, as the former destructuring
@@ -819,6 +834,10 @@ class Tween<
     duration: Updater<number> | TweenOptions | null = 1000
   ): this {
     this._valuesEnd = properties && asContainer(properties);
+    if (this._valuesProcessed && this._valuesEnd) {
+      // The first render drops unsafe keys, but it is over already
+      this._valuesEnd = withoutUnsafeKeys(this._valuesEnd);
+    }
 
     if (typeof duration === 'number' || typeof duration === 'function') {
       this._duration =
@@ -892,8 +911,16 @@ class Tween<
     if (!this._valuesProcessed) {
       if (_valuesEnd) {
         const startBag = bag(_valuesStart);
-        const endBag = bag(_valuesEnd);
-        for (const property in endBag) {
+        const given = bag(_valuesEnd);
+        let endBag = given;
+        for (const property in given) {
+          if (isUnsafeKey(property)) {
+            if (endBag === given) {
+              _valuesEnd = this._valuesEnd = safeCopy(given);
+              endBag = bag(_valuesEnd);
+            }
+            continue;
+          }
           const current = object && bag(object)[property];
           let start: TweenValue = current && deepCopy(current);
           const end = endBag[property];
