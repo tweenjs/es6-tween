@@ -117,9 +117,9 @@ await test('decomposeString splits text and numbers', () => {
     ['rgb(1,2,3)', tokens('rgb(', 1, ',', 2, ',', 3, ')')],
     ['a5 +=5', tokens('a', 5, ' ', '+=5')],
     ['constructor', tokens('constructor')],
-    // Legacy: an exponent needs a sign and a leading `.` is text
+    // Legacy: an exponent needs a sign
     ['1e5', tokens(1, 'e', 5)],
-    ['.5', tokens('.', 5)],
+    ['.5', tokens(0.5)],
     // Whitespace of any kind and length is text
     ['1  2\t3\u00a04', tokens(1, '  ', 2, '\t', 3, '\u00a0', 4)],
     // Every other character is text too, and so are signs without a number

@@ -179,6 +179,23 @@ const startsDigits = (str: string, p: number): boolean => {
 };
 
 /**
+ * Tells whether a `.` behind this character starts a number, as in `,.5` or
+ * `(.5`. Behind anything else it is text: `img.5`, `v1.2.3`.
+ *
+ * @param c - Code unit before the `.`, `NaN` at the start of the string
+ * @returns `true` at the start and behind whitespace, `(`, `[`, `,`, `:`, `/`
+ * and `*`
+ */
+const opensFraction = (c: number): boolean =>
+  !(c > 32) ||
+  c === 40 ||
+  c === 42 ||
+  c === 44 ||
+  c === 47 ||
+  c === 58 ||
+  c === 91;
+
+/**
  * Finds the end of the literal text at `p`: the next whitespace, digit, or
  * sign that belongs to a number. Other signs (`ease-in`, `100% - 5px`) are text.
  *
@@ -203,6 +220,14 @@ const literalEnd = (str: string, p: number): number => {
     }
     const kind = ASCII_CLASS[c];
     if (kind === 0) {
+      // 46 is `.`
+      if (
+        c === 46 &&
+        isDigitCode(str.charCodeAt(q + 1)) &&
+        opensFraction(str.charCodeAt(q - 1))
+      ) {
+        return q;
+      }
       q++;
       continue;
     }
