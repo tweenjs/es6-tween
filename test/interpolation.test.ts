@@ -93,9 +93,17 @@ test('Utils.Linear keeps colour channels whole', () => {
   assert.equal(Utils.Linear(c, d, 1), 'rgba(5,7,9,1)');
 });
 
-test('quirk: with spaces only the red channel stays whole', () => {
+test('Colour channels written with spaces stay whole', () => {
   const v = split('rgb(0, 0, 0)', 'rgb(5, 7, 9)');
-  assert.equal(Linear(v, 0.5), 'rgb(2, 3.5, 4.5)');
+  assert.equal(Linear(v, 0.5), 'rgb(2, 3, 4)');
+  const wide = split('rgb( 0 , 0 , 0 )', 'rgb( 5 , 7 , 9 )');
+  assert.equal(Linear(wide, 0.5), 'rgb( 2 , 3 , 4 )');
+  // Alpha and numbers after the colour keep their fraction
+  const alpha = split(
+    'rgba(0, 0, 0, 0) 0px',
+    'rgba(5, 7, 9, 1) 3px'
+  );
+  assert.equal(Linear(alpha, 0.5), 'rgba(2, 3, 4, 0.5) 1.5px');
 });
 
 test('Bezier on numbers', () => {

@@ -120,8 +120,46 @@ function isColourChannel(list: TweenList, i: number, rgb: boolean): boolean {
     (rgb && (a === RGB || c === RGB || e === RGB)) ||
     a === RGBA ||
     c === RGBA ||
-    e === RGBA
+    e === RGBA ||
+    // A spaced channel follows a space or a comma: most text stops here
+    (typeof a === 'string' &&
+      (a.charCodeAt(0) <= 32 || a.charCodeAt(0) === 44) &&
+      isSpacedChannel(list, i, rgb))
   );
+}
+
+/**
+ * Finds the channel of a colour written with spaces, which has more tokens
+ * between the numbers: walks back over separators and at most two numbers to
+ * the opening token. It looks at a fixed number of tokens at most.
+ *
+ * @param list - Tokens of a decomposed string
+ * @param i - Index of a number token
+ * @param rgb - Whether `rgb(` channels count as well as `rgba(` channels
+ * @returns `true` when the token is one of the first three numbers
+ */
+function isSpacedChannel(list: TweenList, i: number, rgb: boolean): boolean {
+  let numbers = 0;
+  for (let j = i - 1; j >= 0 && j >= i - 16; j--) {
+    const token = list[j];
+    if (typeof token === 'number') {
+      if (++numbers > 2) {
+        return false;
+      }
+      continue;
+    }
+    if (token === RGBA || (rgb && token === RGB)) {
+      return true;
+    }
+    // The first character rules out most text without trimming it
+    const code = typeof token === 'string' ? token.charCodeAt(0) : NaN;
+    const text =
+      code <= 32 || code === 44 ? (token as string).trim() : undefined;
+    if (text !== '' && text !== ',') {
+      return false;
+    }
+  }
+  return false;
 }
 
 /**
