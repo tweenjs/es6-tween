@@ -277,11 +277,30 @@ await test('Render: values are truncated, and written back', { skip }, () => {
   ]);
   assert.equal(host.object.x, 1.2);
   assert.equal(host.object.scale, 1.234);
-  // Quirk: truncation goes through 32-bit integers
-  assert.deepEqual(render([['left', 2 ** 31]]), ['left=-2147483648']);
-  assert.deepEqual(render([['x', 214748364.8]]), [
-    'transform=translate3d(-214748364.8px,0px,0px) '
-  ]);
+});
+
+await test('Render: large values do not wrap around', { skip }, () => {
+  for (const [value, text] of [
+    [2 ** 31 - 0.5, '2147483647'],
+    [2 ** 31, '2147483648'],
+    [-(2 ** 31) - 1.5, '-2147483649'],
+    [1e21, '1e+21'],
+    [-1e308, '-1e+308'],
+    [NaN, '0'],
+    [Infinity, '0']
+  ]) {
+    assert.deepEqual(render([['left', value]]), [`left=${text}`]);
+  }
+  for (const [value, text] of [
+    [214748364.8, '214748364.8px'],
+    [-300000000.19, '-300000000.1px'],
+    [1e300, '1e+300px'],
+    [1.7e308, '1.7e+308px']
+  ]) {
+    assert.deepEqual(render([['x', value]]), [
+      `transform=translate3d(${text},0px,0px) `
+    ]);
+  }
 });
 
 await test('Render: transform families and default order', { skip }, () => {

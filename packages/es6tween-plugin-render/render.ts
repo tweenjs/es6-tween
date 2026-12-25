@@ -357,6 +357,28 @@ const RoundFactors: Record<string, number> = table<number>([
   ['rotateZ', 100]
 ]);
 
+/** Integers from here on have no fraction left to cut. */
+const NO_FRACTION = 2 ** 53;
+
+/**
+ * Cuts a number to a fixed number of decimals, towards zero.
+ *
+ * @param n - Number to cut; `NaN` and infinities become `0`
+ * @param factor - `1` for integers, `10` for one decimal, ...
+ * @returns The number without its further decimals
+ */
+const truncate = function (n: number, factor: number): number {
+  const scaled = n * factor;
+  if (scaled < 2147483648 && scaled > -2147483649) {
+    return (scaled | 0) / factor;
+  }
+  // `| 0` would wrap around
+  if (Math.abs(scaled) < NO_FRACTION) {
+    return Math.trunc(scaled) / factor;
+  }
+  return Number.isFinite(n) ? n : 0;
+};
+
 /** Mask of the rounding-factor code in a property descriptor. */
 const DESC_FACTOR = 3;
 /** Shift of the `PropKind` (0: plain style) in a property descriptor. */
@@ -838,12 +860,11 @@ const CSSPlugin: CSSRenderer = {
           (roundProps && roundProps.indexOf(p) !== -1) ||
           GlobalRoundProps[p]
         ) {
-          n = n | 0;
+          n = truncate(n, 1);
         }
         const code = desc & DESC_FACTOR;
         if (code !== 0) {
-          const factor = DESC_FACTORS[code] as number;
-          n = ((n * factor) | 0) / factor;
+          n = truncate(n, DESC_FACTORS[code] as number);
         }
         if (n !== value) {
           value = style[p] = n;
