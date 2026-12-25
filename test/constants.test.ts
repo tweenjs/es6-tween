@@ -1,0 +1,454 @@
+/**
+ * Characterisation tests of `constants.ts`: they pin down what the value
+ * helpers do today, oddities included, so that a faster or fixed version can
+ * be told apart from an accidentally different one. Cases marked "legacy" are
+ * known oddities, not promises.
+ */
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import * as utils from '../packages/es6-tween/src/constants.ts';
+import type {
+  DecomposedString,
+  StringPart,
+  TweenList,
+  TweenRecord,
+  TweenValue
+} from '../packages/es6-tween/src/constants.ts';
+
+const { decompose, decomposeString, deepCopy, recompose, SET_NESTED } = utils;
+
+/**
+ * Builds the expected result of a split string.
+ *
+ * @param parts - Tokens
+ * @returns The tokens with the `isString` marker
+ */
+const tokens = (...parts: StringPart[]): DecomposedString =>
+  Object.assign(parts, { isString: true as const });
+
+/**
+ * Prepares one property and renders it at several positions.
+ *
+ * @param start - Start value
+ * @param end - End value
+ * @param positions - Progress values, used as eased and linear progress
+ * @returns The value of the property after each position
+ */
+const play = (
+  start: TweenValue,
+  end: TweenValue,
+  positions: readonly number[] = [0, 0.5, 1]
+): TweenValue[] => {
+  const obj: TweenRecord = { p: deepCopy(start) };
+  const from: TweenRecord = { p: deepCopy(start) };
+  const to: TweenRecord = { p: end };
+  decompose('p', obj, from, to);
+  return positions.map((t) => {
+    recompose('p', obj, from, to, t, t);
+    return deepCopy(obj['p']);
+  });
+};
+
+/**
+ * Prepares two strings.
+ *
+ * @param start - Start string
+ * @param end - End string
+ * @returns The prepared start and end tokens
+ */
+const prepare = (start: TweenValue, end: TweenValue): TweenValue[] => {
+  const from: TweenRecord = { p: start };
+  const to: TweenRecord = { p: end };
+  assert.equal(decompose('p', {}, from, to), true);
+  return [from['p'], to['p']];
+};
+
+await test('Constants keep their values', () => {
+  assert.equal(utils.FRAME_MS, 50 / 3);
+  assert.equal(utils.TOO_LONG_FRAME_MS, 250);
+  assert.equal(utils.CHAINED_TWEENS, '_chainedTweens');
+  assert.equal(utils.EVENT_CALLBACK, 'Callback');
+  assert.deepEqual(
+    [
+      utils.EVENT_UPDATE,
+      utils.EVENT_COMPLETE,
+      utils.EVENT_START,
+      utils.EVENT_REPEAT,
+      utils.EVENT_REVERSE,
+      utils.EVENT_PAUSE,
+      utils.EVENT_PLAY,
+      utils.EVENT_RESTART,
+      utils.EVENT_STOP,
+      utils.EVENT_SEEK
+    ],
+    [
+      'update',
+      'complete',
+      'start',
+      'repeat',
+      'reverse',
+      'pause',
+      'play',
+      'restart',
+      'stop',
+      'seek'
+    ]
+  );
+  assert.equal(utils.STRING_PROP, 'STRING_PROP');
+  assert.equal(utils.RGB, 'rgb(');
+  assert.equal(utils.RGBA, 'rgba(');
+  assert.equal(utils.NUM_REGEX.flags, 'g');
+});
+
+await test('decomposeString splits text and numbers', () => {
+  const cases: [string, DecomposedString][] = [
+    ['', tokens()],
+    ['10px 5%', tokens(10, 'px', ' ', 5, '%')],
+    ['-12.50px', tokens(-12.5, 'px')],
+    ['+3', tokens(3)],
+    ['-0', tokens(-0)],
+    ['-.5', tokens(-0.5)],
+    ['1.', tokens(1)],
+    ['1.2.3', tokens(1.2, '.', 3)],
+    ['1e+3 2E-2', tokens(1000, ' ', 0.02)],
+    ['1e+400', tokens(Infinity)],
+    ['rgb(1,2,3)', tokens('rgb(', 1, ',', 2, ',', 3, ')')],
+    ['a5 +=5', tokens('a', 5, ' ', '+=5')],
+    ['constructor', tokens('constructor')],
+    // Legacy: an exponent needs a sign and a leading `.` is text
+    ['1e5', tokens(1, 'e', 5)],
+    ['.5', tokens('.', 5)],
+    // Legacy: whitespace other than one space reads as the number 0
+    ['1  2\t3\u00a04', tokens(1, 0, 2, 0, 3, 0, 4)],
+    // Legacy: characters outside the token classes are dropped
+    ['ease-in-out', tokens('ease', 'in', 'out')],
+    ['a_b/c;é😀\ud83d٣', tokens('a', 'b', 'c')],
+    // Legacy: more than one sign, or `=` in the exponent, keeps text
+    ['--5 1e+=5', tokens('--5', ' ', '1e+=5')],
+    // Legacy: `Infinity` is a number, and its sign is dropped
+    ['x Infinity -Infinity', tokens('x', ' ', Infinity, ' ', Infinity)]
+  ];
+  for (const [input, expected] of cases) {
+    assert.deepEqual(decomposeString(input), expected, JSON.stringify(input));
+  }
+});
+
+await test('decomposeString reads numbers exactly', () => {
+  for (const text of [
+    '0.1',
+    '4.35',
+    '1.005',
+    '999999999999999',
+    '0.12345678901234',
+    '9007199254740993',
+    '0.12345678901234567',
+    '000000000000000001',
+    '123456789012345678901234567890',
+    '9'.repeat(400)
+  ]) {
+    assert.deepEqual(decomposeString(text), tokens(Number(text)), text);
+    assert.deepEqual(decomposeString(`-${text}`), tokens(-Number(text)), text);
+  }
+});
+
+await test('decomposeString converts whole hex colours only', () => {
+  const rgb = (r: number, g: number, b: number): DecomposedString =>
+    tokens('rgb(', r, ',', ' ', g, ',', ' ', b, ')');
+  assert.deepEqual(decomposeString('#fff'), rgb(255, 255, 255));
+  assert.deepEqual(decomposeString('#09A'), rgb(0, 153, 170));
+  assert.deepEqual(decomposeString('#0a1BfE'), rgb(10, 27, 254));
+  assert.deepEqual(decomposeString('#'), tokens('#'));
+  assert.deepEqual(decomposeString('#ab'), tokens('#ab'));
+  assert.deepEqual(decomposeString('#abcd'), tokens('#abcd'));
+  assert.deepEqual(decomposeString('#abcde'), tokens('#abcde'));
+  assert.deepEqual(decomposeString('#aabbccdd'), tokens('#aabbccdd'));
+  assert.deepEqual(decomposeString('#ggg'), tokens('#ggg'));
+  assert.deepEqual(decomposeString('#-12'), tokens('#', -12));
+  assert.deepEqual(decomposeString(' #abc'), tokens(' ', '#abc'));
+  assert.deepEqual(decomposeString('#abc\n'), tokens('#abc', 0));
+});
+
+await test('decomposeString returns other values untouched', () => {
+  const list: TweenList = tokens(1, 'px');
+  const values: TweenValue[] = [
+    '+=10',
+    '-=2.5',
+    '*=2',
+    'a=b',
+    1,
+    null,
+    undefined,
+    true,
+    list,
+    [1, '2px'],
+    { a: '1px' }
+  ];
+  for (const value of values) {
+    assert.equal(decomposeString(value), value);
+  }
+});
+
+await test('decomposeString handles long runs of one character', () => {
+  for (const sign of ['-', '+', '+-']) {
+    const run = sign.repeat(300);
+    assert.deepEqual(decomposeString(run), tokens());
+    assert.deepEqual(decomposeString(`${run}5`), tokens(`${run}5`));
+    assert.deepEqual(decomposeString(`a${run}b`), tokens('a', 'b'));
+    // The last sign of the run opens a relative prefix
+    assert.deepEqual(
+      decomposeString(`${run}=5`),
+      tokens(`${sign.slice(-1)}=5`)
+    );
+  }
+  assert.deepEqual(decomposeString(`ab${'='.repeat(300)}`), tokens('ab'));
+});
+
+await test('decompose merges neighbours that do not change', () => {
+  assert.deepEqual(prepare('10px 5px', '20px 5px'), [
+    tokens(10, 'px 5px'),
+    tokens(20, 'px 5px')
+  ]);
+  assert.deepEqual(prepare('translate(1px, 2px)', 'translate(3px, 4px)'), [
+    tokens('translate(', 1, 'px, ', 2, 'px)'),
+    tokens('translate(', 3, 'px, ', 4, 'px)')
+  ]);
+  // A changed literal keeps its own text on each side
+  assert.deepEqual(prepare('a 1px', 'b 2px'), [
+    tokens('a ', 1, 'px'),
+    tokens('b ', 2, 'px')
+  ]);
+  // A number never starts a merge on the start side
+  assert.deepEqual(prepare('1 5', '2 5'), [tokens(1, ' 5'), tokens(2, ' 5')]);
+  // Unequal numbers of tokens
+  assert.deepEqual(prepare('a 1', 'a 1px solid'), [
+    tokens('a 1'),
+    tokens('a 1', 'px', ' ', 'solid')
+  ]);
+  assert.deepEqual(prepare('a 1px solid', 'a 2'), [
+    tokens('a ', 1, 'px', ' ', 'solid'),
+    tokens('a ', 2)
+  ]);
+  assert.deepEqual(prepare('', '5px'), [tokens(), tokens(5, 'px')]);
+  const same = 'a 1 '.repeat(500);
+  assert.deepEqual(prepare(`${same}2`, `${same}3`), [
+    tokens(same, 2),
+    tokens(same, 3)
+  ]);
+});
+
+await test('decompose handles every pair of kinds', () => {
+  const run = (start: TweenValue, end: TweenValue): unknown[] => {
+    const from: TweenRecord = { p: start };
+    const to: TweenRecord = { p: end };
+    const obj: TweenRecord = { p: deepCopy(start) };
+    return [decompose('p', obj, from, to), from['p'], to['p']];
+  };
+  assert.deepEqual(run(1, 1), [true, 1, 1]);
+  assert.deepEqual(run(1, 2), [false, 1, 2]);
+  assert.deepEqual(run(1, '+=2'), [true, 1, '+=2']);
+  assert.deepEqual(run(1, '2px'), [true, 1, tokens(2, 'px')]);
+  assert.deepEqual(run(undefined, '2px'), [undefined, undefined, '2px']);
+  assert.deepEqual(run({}, null), [true, {}, null]);
+  assert.deepEqual(run(null, {}), [false, null, {}]);
+  assert.deepEqual(run('1px', ['2px', 3]), [
+    true,
+    tokens(1, 'px'),
+    [tokens(2, 'px'), 3]
+  ]);
+  assert.deepEqual(run(['STRING_PROP', 1, 'px'], '2px'), [
+    true,
+    [1, 'px'],
+    tokens(2, 'px')
+  ]);
+  assert.deepEqual(run([1, 2], [3, 4]), [[false, false], [1, 2], [3, 4]]);
+  assert.deepEqual(run({ a: '1px', b: 1 }, { a: '2px' }), [
+    true,
+    { a: tokens(1, 'px'), b: 1 },
+    { a: tokens(2, 'px') }
+  ]);
+  // Legacy: a user list that is longer than the text also merges its holes
+  const sparse: TweenList = tokens('a', 'b');
+  sparse.length = 4;
+  assert.deepEqual(run(sparse, 'ab'), [
+    true,
+    tokens('a', 'bundefinedundefined'),
+    tokens('ab', 'undefinedundefinedundefined')
+  ]);
+});
+
+await test('recompose interpolates numbers, lists and objects', () => {
+  assert.deepEqual(play(10, 20), [10, 15, 20]);
+  assert.deepEqual(play(0, 10, [-0.5, 1.5]), [-5, 15]);
+  assert.deepEqual(play(0, 10, [Number.NaN]), [Number.NaN]);
+  assert.deepEqual(play(1, true, [0.5]), [1]);
+  assert.deepEqual(play([0, 10, 5], [10, 20, 5]), [
+    [0, 10, 5],
+    [5, 15, 5],
+    [10, 20, 5]
+  ]);
+  assert.deepEqual(play({ a: 0, b: { c: 2 } }, { a: 1, b: { c: 4 } }), [
+    { a: 0, b: { c: 2 } },
+    { a: 0.5, b: { c: 3 } },
+    { a: 1, b: { c: 4 } }
+  ]);
+  assert.deepEqual(play({ a: '0px' }, { a: '10px' }, [0.5]), [{ a: '5px' }]);
+});
+
+await test('recompose interpolates strings', () => {
+  assert.deepEqual(play('10px', '20px'), ['10px', '15px', '20px']);
+  assert.deepEqual(play('translate(0px, -5px)', 'translate(1px, 5px)'), [
+    'translate(0px, -5px)',
+    'translate(0.5px, 0px)',
+    'translate(1px, 5px)'
+  ]);
+  // Red, green and blue are integers, the alpha channel is not
+  assert.deepEqual(
+    play('rgba(0, 0, 0, 0)', 'rgba(255, 101, 3, 1)', [0.5]),
+    ['rgba(127, 50, 1, 0.5)']
+  );
+  assert.deepEqual(play('#000', '#ff8800', [0.5]), ['rgb(127, 68, 0)']);
+  // Text comes from the start value
+  assert.deepEqual(play('solid 1px', 'dotted 3px', [1]), ['solid 3px']);
+  // Legacy: a start token without an end token gives NaN
+  assert.deepEqual(play('10px 5px', '20px', [0.5]), ['15px NaNpx']);
+});
+
+await test('recompose commits relative values at the end', () => {
+  const obj: TweenRecord = { n: 0, s: '' };
+  const from: TweenRecord = { n: 5, s: '10px' };
+  const to: TweenRecord = { n: '-=2.5', s: 'x+=4px' };
+  assert.equal(recompose('n', obj, from, to, 0.5, 0.5), 3.75);
+  assert.equal(from['n'], 5);
+  assert.equal(recompose('n', obj, from, to, 1, 1), 2.5);
+  assert.equal(from['n'], 2.5);
+  assert.equal(recompose('n', obj, from, to, 1, 1), 0);
+
+  const start = tokens('x', 10, 'px');
+  const end = tokens('x', '+=4', 'px');
+  assert.equal(recompose(0, 0, start, end, 0.5, 0.5, true), 'x12px');
+  assert.deepEqual(start, tokens('x', 10, 'px'));
+  assert.equal(recompose(0, 0, start, end, 1, 1, true), 'x14px');
+  assert.deepEqual(start, tokens('x', 14, 'px'));
+});
+
+await test('recompose reads every form of relative value', () => {
+  const amount = (value: string): TweenValue =>
+    recompose('p', {}, { p: 0 }, { p: value }, 1);
+  assert.equal(amount('+=10'), 10);
+  assert.equal(amount('-=10'), -10);
+  assert.equal(amount('+=.5'), 0.5);
+  assert.equal(amount('-=1e2'), -100);
+  assert.equal(amount('+=5px'), 5);
+  assert.equal(amount('+='), Number.NaN);
+  assert.equal(amount('+=-5'), Number.NaN);
+  assert.equal(amount('+==5'), Number.NaN);
+  assert.equal(amount('*=2'), Number.NaN);
+  // Legacy: without an operator the second character is dropped
+  assert.equal(amount('123'), 13);
+});
+
+await test('recompose handles missing and computed end values', () => {
+  const obj: TweenRecord = { p: 'old' };
+  assert.equal(recompose('p', obj, { p: 1 }, {}, 0.5), 1);
+  assert.equal(recompose('p', obj, {}, { p: 2 }, 0.5), 2);
+  assert.equal(recompose('p', obj, { p: 'a' }, { p: 'b' }, 0.5), 'b');
+  assert.equal(recompose('p', obj, { p: 3 }, { p: 3 }, 0.5), 3);
+  assert.equal(recompose('p', obj, { p: null }, { p: {} }, 0.5), 'old');
+  // None of these write to the object
+  assert.equal(obj['p'], 'old');
+  const twice = (t: number): number => t * 2;
+  assert.equal(recompose('p', obj, { p: true }, { p: twice }, 0.25), 0.5);
+  assert.equal(obj['p'], 0.5);
+  assert.throws(
+    () => recompose('p', {}, { p: [1] }, { p: [2] }, 0.5),
+    TypeError
+  );
+});
+
+await test('isRGBColor finds the channels of a colour', () => {
+  const channels = (
+    list: readonly TweenValue[],
+    opening?: string
+  ): number[] => [
+    ...list.keys()
+  ].filter((i) => utils.isRGBColor(list, i, opening));
+  const rgb = ['rgb(', 1, ', ', 2, ', ', 3, ', ', 4];
+  const rgba = [9, 'rgba(', 1, ', ', 2, ', ', 3, ', ', 0.5, ')'];
+  assert.deepEqual(channels(rgb), [1, 3, 5]);
+  assert.deepEqual(channels(rgb, utils.RGBA), []);
+  assert.deepEqual(channels(rgba), []);
+  assert.deepEqual(channels(rgba, utils.RGBA), [2, 4, 6]);
+  assert.deepEqual(channels([1, 2, 3, 4, 5, 6]), []);
+  for (const i of [-1, 8, Number.NaN, 0.5]) {
+    assert.equal(utils.isRGBColor(rgb, i), false);
+  }
+});
+
+await test('deepCopy copies objects and shares the rest', () => {
+  const inner = { c: 1 };
+  const fn = (t: number): number => t;
+  const source = { a: inner, b: [inner, 2], f: fn, u: undefined };
+  const copy = deepCopy(source) as typeof source;
+  assert.deepEqual(copy, source);
+  assert.notEqual(copy.a, inner);
+  // Arrays are copied one level deep only
+  assert.notEqual(copy.b, source.b);
+  assert.equal(copy.b[0], inner);
+  assert.equal(copy.f, fn);
+  const node = { nodeType: 1 };
+  assert.equal(deepCopy(node), node);
+  // Legacy: `null` becomes an object, the string marker of a list is lost
+  assert.deepEqual(deepCopy(null), {});
+  assert.deepEqual(deepCopy(tokens(1, 'px')), [1, 'px']);
+  assert.equal(deepCopy('a'), 'a');
+  assert.equal(deepCopy(undefined), undefined);
+});
+
+await test('SET_NESTED expands dotted and indexed keys in place', () => {
+  const cases: [object, object][] = [
+    [{ x: 1 }, { x: 1 }],
+    [{ 'a.b': 1 }, { a: { b: 1 } }],
+    [{ 'a.b.c': 1, 'a.d': 2 }, { a: { b: { c: 1 }, d: 2 } }],
+    [{ 'a[0]': 1, 'a[1]': 2 }, { a: [1, 2] }],
+    [{ 'a.b': 1, a: { b: 0, c: 3 } }, { a: { b: 1, c: 3 } }],
+    [{ p: { 'x.y': 1 } }, { p: { x: { y: 1 } } }],
+    [{ p: { q: { 'x.y': 1 } } }, { p: { q: { x: { y: 1 } } } }],
+    // Legacy: keys below the third level stay, and `a.b[0].c` puts `c` on an
+    // array instead of an object
+    [
+      { p: { q: { r: { 'x.y': 1 } } } },
+      { p: { q: { r: { 'x.y': 1 } } } }
+    ],
+    [{ 'a.b[0].c': 1 }, { a: { b: [Object.assign([], { c: 1 })] } }]
+  ];
+  for (const [input, expected] of cases) {
+    const label = JSON.stringify(input);
+    assert.equal(SET_NESTED(input), input);
+    assert.deepEqual(input, expected, label);
+  }
+  for (const value of [undefined, null, 5, 'a.b', true]) {
+    assert.equal(SET_NESTED(value), value);
+  }
+  assert.throws(() => SET_NESTED(Object.freeze({ 'a.b': 1 })), TypeError);
+});
+
+await test(
+  'SET_NESTED does not write to built-in prototypes',
+  { todo: 'Known bug: prototype pollution (CWE-1321)' },
+  () => {
+    const builtIn = Object.prototype as unknown as Record<string, unknown>;
+    for (const key of [
+      '__proto__.polluted',
+      'constructor.prototype.polluted',
+      'a.__proto__.polluted'
+    ]) {
+      try {
+        SET_NESTED({ [key]: 1 });
+        assert.equal(Object.hasOwn(builtIn, 'polluted'), false, key);
+      } finally {
+        delete builtIn['polluted'];
+      }
+    }
+  }
+);

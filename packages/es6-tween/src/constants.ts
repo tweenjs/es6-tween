@@ -247,24 +247,43 @@ const isHexColor = (str: string): boolean => {
 };
 
 /**
- * Replacer converting a hex colour into `rgb(r, g, b)` notation.
+ * Value of an ASCII hex digit.
  *
- * @param _all - The whole match (unused)
- * @param hex - Hex digits without the leading `#`
- * @returns The colour as `rgb(r, g, b)`
+ * @param c - Code unit accepted by {@link isHexDigitCode}
+ * @returns `0` to `15`
  */
-const hex2rgb = (_all: string, hex: string): string => {
-  if (hex.length === 3) {
-    const r = hex[0] as string;
-    const g = hex[1] as string;
-    const b = hex[2] as string;
-    hex = r + r + g + g + b + b;
-  }
-  const color = parseInt(hex, 16);
-  const r = (color >> 16) & 255;
-  const g = (color >> 8) & 255;
-  const b = color & 255;
-  return 'rgb(' + r + ', ' + g + ', ' + b + ')';
+const hexDigitValue = (c: number): number =>
+  c <= 57 ? c - 48 : (c | 32) - 87;
+
+/**
+ * Builds the tokens of a hex colour in `rgb(r, g, b)` notation directly,
+ * without writing that text and splitting it again.
+ *
+ * @param str - Colour accepted by {@link isHexColor}
+ * @returns The tokens of `rgb(r, g, b)`; the caller sets the `isString` marker
+ */
+const hexTokens = (str: string): DecomposedString => {
+  // `#abc` is short for `#aabbcc`: each digit is both halves of its channel
+  const step = str.length === 4 ? 1 : 2;
+  const channel = (index: number): number => {
+    const at = 1 + index * step;
+    return (
+      hexDigitValue(str.charCodeAt(at)) * 16 +
+      hexDigitValue(str.charCodeAt(at + step - 1))
+    );
+  };
+  const parts: StringPart[] = [
+    'rgb(',
+    channel(0),
+    ',',
+    ' ',
+    channel(1),
+    ',',
+    ' ',
+    channel(2),
+    ')',
+  ];
+  return parts as DecomposedString;
 };
 
 /** Character class of a code unit: whitespace (`\s`). */
@@ -388,7 +407,7 @@ const exactDecimal = (
  * prefix (`[-+]=+`), sign run and signed exponent. Characters that start
  * none of them are skipped, as `match` does.
  *
- * @param str - String to split (hex colours already converted)
+ * @param str - String to split; not a hex colour
  * @returns The tokens; the caller sets the `isString` marker
  */
 const tokenize = (str: string): DecomposedString => {
@@ -462,8 +481,11 @@ const tokenize = (str: string): DecomposedString => {
         d = str.charCodeAt(++q);
       } while (isDigitCode(d));
     } else {
-      // No number starts here: `match` moves on by one character.
-      p++;
+      // No number starts here. None starts at the earlier signs of the run
+      // either, as each would reach this same character, so go on at the last
+      // sign (which may open a relative prefix). Moving on by one character,
+      // as `match` does, takes quadratic time on a long run of signs.
+      p = q - signStart > 1 ? q - 1 : p + 1;
       continue;
     }
     const mantEnd = q;
@@ -544,12 +566,62 @@ export function decomposeString(fromValue: TweenValue): TweenValue {
   if (fromValue.charAt(1) === '=') {
     return fromValue;
   }
-  const value = tokenize(
-    isHexColor(fromValue) ? hex2rgb(fromValue, fromValue.slice(1)) : fromValue
-  );
+  const value = isHexColor(fromValue)
+    ? hexTokens(fromValue)
+    : tokenize(fromValue);
   value.isString = true;
   return value;
 }
+
+/**
+ * Merges neighbouring tokens that do not change into one literal, in place.
+ *
+ * Gives the same lists as the `splice` loop in {@link decompose}, which moves
+ * both tails for every merged token and so needs quadratic time on long
+ * strings. Here every token moves at most once: `last` is the last finished
+ * token, and each next token is either joined to it or stored after it.
+ *
+ * Only for two lists fresh from {@link decomposeString}: those are dense and
+ * hold only strings and numbers, so no user code can observe the difference.
+ *
+ * @param from - Tokens of the start string; updated in place
+ * @param to - Tokens of the end string; updated in place
+ */
+const mergeUnchangedTokens = (from: TweenList, to: TweenList): void => {
+  const fromLen = from.length;
+  const toLen = to.length;
+  // Tokens past the end of the shorter list have no counterpart to equal
+  const paired = fromLen < toLen ? fromLen : toLen;
+  let last = 0;
+  for (let i = 1; i < paired; i++) {
+    const currFrom = from[i];
+    const currTo = to[i];
+    const prevFrom = from[last];
+    if (currFrom === currTo && typeof prevFrom === 'string') {
+      const prevTo = to[last];
+      from[last] = prevFrom + currFrom;
+      to[last] =
+        typeof prevTo === 'number' && typeof currTo === 'number'
+          ? prevTo + currTo
+          : '' + prevTo + currTo;
+    } else {
+      last++;
+      from[last] = currFrom;
+      to[last] = currTo;
+    }
+  }
+  const removed = paired - last - 1;
+  if (removed > 0) {
+    for (let i = paired; i < fromLen; i++) {
+      from[i - removed] = from[i];
+    }
+    for (let i = paired; i < toLen; i++) {
+      to[i - removed] = to[i];
+    }
+    from.length = fromLen - removed;
+    to.length = toLen - removed;
+  }
+};
 
 /**
  * Prepares `from[prop]` and `to[prop]` for interpolation: strings are split
@@ -616,7 +688,14 @@ export function decompose(
       return;
     }
     if (Array.isArray(fromValue1) && Array.isArray(toValue1)) {
-      // Merge neighbouring tokens that do not change into one literal
+      if (typeof fromValue === 'string' && typeof toValue === 'string') {
+        mergeUnchangedTokens(fromValue1, toValue1);
+        fromBag[prop] = fromValue1;
+        toBag[prop] = toValue1;
+        return true;
+      }
+      // Same merge for lists supplied by the user, which may be sparse or
+      // hold any value: `splice` keeps its exact semantics for them
       let i = 1;
       while (i < fromValue1.length) {
         const prevFrom = fromValue1[i - 1];
@@ -679,6 +758,9 @@ export const RGBA = 'rgba(';
  * Tells whether the token at index `i` is a colour channel, which must stay
  * an integer.
  *
+ * Never reads before index `0`: engines look up a negative index as a named
+ * property along the prototype chain, far slower than an element read.
+ *
  * @param v - Tokens of a decomposed string
  * @param i - Index of the token
  * @param r - Opening token of the colour notation
@@ -691,7 +773,9 @@ export const isRGBColor = (
   r: string = RGB
 ): boolean =>
   typeof v[i] === 'number' &&
-  (v[i - 1] === r || v[i - 3] === r || v[i - 5] === r);
+  ((i >= 1 && v[i - 1] === r) ||
+    (i >= 3 && v[i - 3] === r) ||
+    (i >= 5 && v[i - 5] === r));
 
 /**
  * Tells whether the number token at index `i` of a decomposed string is a
@@ -1044,8 +1128,18 @@ const propExtract = function (
  * @param prop - Property key
  * @returns `true` for keys such as `"scale.x"` or `"points[0]"`
  */
-const isNestedKey = (prop: string): boolean =>
-  prop.indexOf('.') !== -1 || prop.indexOf('[') !== -1;
+const isNestedKey = (prop: string): boolean => {
+  // Keys are a few characters long, so one scan costs less than two calls
+  // of `indexOf`
+  for (let i = 0, len = prop.length; i < len; i++) {
+    const code = prop.charCodeAt(i);
+    // 46 is `.`, 91 is `[`
+    if (code === 46 || code === 91) {
+      return true;
+    }
+  }
+  return false;
+};
 
 /**
  * Tells whether a value holds other values.
