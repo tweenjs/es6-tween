@@ -127,6 +127,17 @@ const itemCount = (length: number): number => {
   return count;
 };
 
+/**
+ * `Math.max` that leaves out a `NaN` end: one broken tween would otherwise
+ * make the duration `NaN`, and the timeline would never finish.
+ *
+ * @param duration - Duration so far
+ * @param end - End of a tween
+ * @returns The longer of the two
+ */
+const longest = (duration: number, end: number): number =>
+  end > duration ? end : duration;
+
 let _id = 0;
 /**
  * Sequences several tweens on a shared clock.
@@ -404,7 +415,7 @@ class Timeline extends Tween<TweenRecord, TimelineEventMap> {
       // `i < len` guarantees the slot is filled
       const _tween = this._tweens[i]!;
       fn(_tween, i);
-      this._duration = Math.max(
+      this._duration = longest(
         this._duration,
         _tween._duration + _tween._startTime
       );
@@ -468,7 +479,7 @@ class Timeline extends Tween<TweenRecord, TimelineEventMap> {
     item._startTime = Math.max(this._startTime, item._delayTime, offset);
     item._delayTime = offset;
     item._isPlaying = true;
-    this._duration = Math.max(
+    this._duration = longest(
       _duration,
       Math.max(item._startTime + item._delayTime, item._duration)
     );

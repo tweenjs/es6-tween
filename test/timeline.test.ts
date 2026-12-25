@@ -253,4 +253,13 @@ describe('Timeline', () => {
       assert.equal(tl._tweens.length, 1, key);
     }
   });
+
+  it('finishes when one tween has no finite duration', () => {
+    const tl = new Timeline({ startTime: 0 });
+    const a = make(100);
+    tl.add(make(NaN).tween, 0).add(a.tween, 0).start(0);
+    assert.equal(tl._duration, 100);
+    assert.equal(tl.update(100), false);
+    assert.equal(a.obj.x, 100);
+  });
 });
