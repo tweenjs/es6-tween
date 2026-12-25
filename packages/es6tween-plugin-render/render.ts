@@ -157,9 +157,15 @@ const computePrefix = function (property: string): string {
   return s && propPrefixed in s ? propPrefixed : property;
 };
 
+/** `prefixCache` is emptied when it reaches this many entries. */
+const PREFIX_CACHE_LIMIT = 512;
+/** Longer names are not cached, so the cache cannot retain large strings. */
+const PREFIX_CACHE_MAX_NAME = 64;
+
 /**
  * Results of `computePrefix`, by property. They depend only on the prefix
- * and the probe style, both fixed once this module is evaluated.
+ * and the probe style, both fixed once this module is evaluated. The names
+ * come from the user, hence the limits above.
  */
 const prefixCache: Map<string, string> = new Map();
 
@@ -174,7 +180,12 @@ const _prefix = function (property: string): string {
   let prefixed = prefixCache.get(property);
   if (prefixed === undefined) {
     prefixed = computePrefix(property);
-    prefixCache.set(property, prefixed);
+    if (property.length <= PREFIX_CACHE_MAX_NAME) {
+      if (prefixCache.size >= PREFIX_CACHE_LIMIT) {
+        prefixCache.clear();
+      }
+      prefixCache.set(property, prefixed);
+    }
   }
   return prefixed;
 };
@@ -348,41 +359,40 @@ const DESC_CUSTOM = 32;
 const DESC_FACTORS: readonly number[] = [0, 10, 100, 1000];
 
 /**
- * Packs what `update()` statically knows about a property name: its
- * rounding factor (`RoundFactors`), its kind (`PropKinds`) and whether it is
- * a custom property.
+ * Packs what the tables above say about a property name.
  *
- * @param p - Property name
+ * @param p - Property name listed in one of the tables
  * @returns The descriptor bits
  */
-const describeProp = function (p: string): number {
+const describeKnownProp = function (p: string): number {
   const factor = RoundFactors[p];
-  const code =
-    factor === undefined ? 0 : (DESC_FACTORS.indexOf(factor) as 1 | 2 | 3);
   const kind = PropKinds[p];
   return (
-    code |
-    ((kind === undefined ? 0 : kind) << DESC_KIND_SHIFT) |
-    (p.indexOf('--') === 0 ? DESC_CUSTOM : 0)
+    (factor === undefined ? 0 : DESC_FACTORS.indexOf(factor)) |
+    ((kind === undefined ? 0 : kind) << DESC_KIND_SHIFT)
   );
 };
 
-/** Descriptors of the property names seen so far (see `describeProp`). */
-const propDescriptors: Map<string, number> = new Map();
+/**
+ * Descriptors of the property names listed in the tables above. Filled once,
+ * here: names given by the user are looked up but never added, so it cannot
+ * grow. A `Map` has no inherited entries (`constructor`, `toString`, ...).
+ */
+const knownProps: ReadonlyMap<string, number> = new Map(
+  Object.keys(PropKinds)
+    .concat(Object.keys(RoundFactors))
+    .map((p): [string, number] => [p, describeKnownProp(p)])
+);
 
 /**
- * Descriptor of a property name, computed once per name.
+ * Descriptor of a property name: what `update()` does with it.
  *
  * @param p - Property name
- * @returns The descriptor bits (see `describeProp`)
+ * @returns The descriptor bits (`DESC_*`); `0` is a plain style
  */
 const propDescriptor = function (p: string): number {
-  let desc = propDescriptors.get(p);
-  if (desc === undefined) {
-    desc = describeProp(p);
-    propDescriptors.set(p, desc);
-  }
-  return desc;
+  const desc = knownProps.get(p);
+  return desc !== undefined ? desc : p.startsWith('--') ? DESC_CUSTOM : 0;
 };
 
 const defaultTransformOrder = [
@@ -432,66 +442,57 @@ const isPristineDefaultOrder = function (order: string[]): boolean {
 /**
  * Builds the translation function of a transform.
  *
- * @param style - Tweened values
+ * @param x - Tweened `x`
+ * @param y - Tweened `y`
+ * @param z - Tweened `z`
  * @param is3DNode - Write `translate3d()` instead of `translate()`
  * @param pxsfx - Unit of translations
- * @param def - Value formatter (`CSSPlugin.def`)
  * @returns The translation, followed by a space
  */
 const translatePart = function (
-  style: Props,
+  x: unknown,
+  y: unknown,
+  z: unknown,
   is3DNode: boolean,
-  pxsfx: Suffix,
-  def: (v: unknown, u: Suffix, d: Suffix) => unknown
+  pxsfx: Suffix
 ): string {
+  const def = CSSPlugin.def;
   const defpx: Suffix = pxsfx === 0 ? 0 : 0 + pxsfx;
+  const xy =
+    String(def(x, pxsfx, defpx)) + ',' + String(def(y, pxsfx, defpx));
   return is3DNode
-    ? 'translate3d(' +
-        String(def(style.x, pxsfx, defpx)) +
-        ',' +
-        String(def(style.y, pxsfx, defpx)) +
-        ',' +
-        String(def(style.z, pxsfx, defpx)) +
-        ') '
-    : 'translate(' +
-        String(def(style.x, pxsfx, defpx)) +
-        ',' +
-        String(def(style.y, pxsfx, defpx)) +
-        ') ';
+    ? 'translate3d(' + xy + ',' + String(def(z, pxsfx, defpx)) + ') '
+    : 'translate(' + xy + ') ';
 };
 
 /**
- * Builds the scale function of a transform.
+ * Builds the scale function of a transform. `scale` stands in for every axis
+ * without a value of its own and is formatted once for all of them.
  *
- * @param style - Tweened values
+ * @param scale - Tweened `scale`
+ * @param scaleX - Tweened `scaleX`
+ * @param scaleY - Tweened `scaleY`
+ * @param scaleZ - Tweened `scaleZ`
  * @param is3DNode - Write `scale3d()` instead of `scale()`
  * @returns The scale, followed by a space
  */
-const scalePart = function (style: Props, is3DNode: boolean): string {
-  const scaleX = String(
-    style.scaleX !== undefined
-      ? style.scaleX
-      : style.scale !== undefined
-        ? style.scale
-        : 1
-  );
-  const scaleY = String(
-    style.scaleY !== undefined
-      ? style.scaleY
-      : style.scale !== undefined
-        ? style.scale
-        : 1
-  );
-  const scaleZ = String(
-    style.scaleZ !== undefined
-      ? style.scaleZ
-      : style.scale !== undefined
-        ? style.scale
-        : 1
-  );
+const scalePart = function (
+  scale: unknown,
+  scaleX: unknown,
+  scaleY: unknown,
+  scaleZ: unknown,
+  is3DNode: boolean
+): string {
+  const shared =
+    scaleX === undefined || scaleY === undefined || scaleZ === undefined
+      ? String(scale !== undefined ? scale : 1)
+      : '';
+  const x = scaleX !== undefined ? String(scaleX) : shared;
+  const y = scaleY !== undefined ? String(scaleY) : shared;
+  const z = scaleZ !== undefined ? String(scaleZ) : shared;
   return is3DNode
-    ? 'scale3d(' + scaleX + ',' + scaleY + ',' + scaleZ + ') '
-    : 'scale(' + scaleX + ',' + scaleY + ') ';
+    ? 'scale3d(' + x + ',' + y + ',' + z + ') '
+    : 'scale(' + x + ',' + y + ') ';
 };
 
 /**
@@ -792,10 +793,9 @@ const CSSPlugin: CSSRenderer = {
     const smoothOriginPrepend = this.smoothOriginPrepend;
     const smoothOriginAppend = this.smoothOriginAppend;
     const orderLen = transformOrder.length;
-    let transform: string | undefined;
-    let cssFilter: string | undefined;
+    let transform = '';
+    let cssFilter = '';
     let translateSet = false;
-    const def = CSSPlugin.def;
 
     for (const p in style) {
       let value: unknown = style[p];
@@ -824,7 +824,6 @@ const CSSPlugin: CSSRenderer = {
       if (kind === KIND_SKIP) {
         continue;
       } else if (kind === KIND_FILTER) {
-        cssFilter = cssFilter || '';
         cssFilter += p + '(' + String(value) + ') ';
       } else if (kind === KIND_SCROLL) {
         node[p as 'scrollTop' | 'scrollLeft'] = Number(value);
@@ -838,82 +837,65 @@ const CSSPlugin: CSSRenderer = {
     }
 
     if (isPristineDefaultOrder(transformOrder)) {
-      // Same [[Get]]s, in the same order, as the generic loop below on the
-      // default order, but as named loads: cheaper than megamorphic keyed
-      // loads of mostly-missing names.
-      if (style.transformPerspective !== undefined) {
-        transform = transform || '';
-        transform += 'perspective(' + String(style.transformPerspective) + ') ';
+      // Writes what the generic loop below writes for the default order, but
+      // with named loads (cheaper than keyed loads of mostly-missing names),
+      // and builds the translation and the scale once: every name of a
+      // family appends the same text.
+      const { transformPerspective, x, y, z, scaleX, scaleY, scale } = style;
+      if (transformPerspective !== undefined) {
+        transform += 'perspective(' + String(transformPerspective) + ') ';
       }
-      if (style.x !== undefined) {
-        transform = transform || '';
-        if (!translateSet) {
-          transform += translatePart(style, is3DNode, pxsfx, def);
-          translateSet = true;
+      if (x !== undefined || y !== undefined || z !== undefined) {
+        transform += translatePart(x, y, z, is3DNode, pxsfx);
+      }
+      if (scaleX !== undefined || scaleY !== undefined || scale !== undefined) {
+        const part = scalePart(scale, scaleX, scaleY, style.scaleZ, is3DNode);
+        if (scaleX !== undefined) {
+          transform += part;
+        }
+        if (scaleY !== undefined) {
+          // `scaleY` is listed twice in the default order
+          transform += part + part;
+        }
+        if (scale !== undefined) {
+          transform += part;
         }
       }
-      if (style.y !== undefined) {
-        transform = transform || '';
-        if (!translateSet) {
-          transform += translatePart(style, is3DNode, pxsfx, def);
-          translateSet = true;
-        }
+      const { rotateX, rotateY, rotateZ, rotate, skewX, skewY, skew } = style;
+      if (rotateX !== undefined) {
+        transform += 'rotateX(' + String(rotateX) + ') ';
       }
-      if (style.z !== undefined) {
-        transform = transform || '';
-        if (!translateSet) {
-          transform += translatePart(style, is3DNode, pxsfx, def);
-          translateSet = true;
-        }
+      if (rotateY !== undefined) {
+        transform += 'rotateY(' + String(rotateY) + ') ';
       }
-      if (style.scaleX !== undefined) {
-        transform = (transform || '') + scalePart(style, is3DNode);
+      if (rotateZ !== undefined) {
+        transform += rotatePart('rotateZ', rotateZ, degsfx);
       }
-      if (style.scaleY !== undefined) {
-        transform = (transform || '') + scalePart(style, is3DNode);
+      if (rotate !== undefined) {
+        transform += rotatePart('rotate', rotate, degsfx);
       }
-      if (style.scaleY !== undefined) {
-        transform = (transform || '') + scalePart(style, is3DNode);
+      if (skewX !== undefined) {
+        transform += 'skewX(' + String(skewX) + ') ';
       }
-      if (style.scale !== undefined) {
-        transform = (transform || '') + scalePart(style, is3DNode);
+      if (skewY !== undefined) {
+        transform += 'skewY(' + String(skewY) + ') ';
       }
-      if (style.rotateX !== undefined) {
-        transform = transform || '';
-        transform += 'rotateX(' + String(style.rotateX) + ') ';
-      }
-      if (style.rotateY !== undefined) {
-        transform = transform || '';
-        transform += 'rotateY(' + String(style.rotateY) + ') ';
-      }
-      if (style.rotateZ !== undefined) {
-        transform =
-          (transform || '') + rotatePart('rotateZ', style.rotateZ, degsfx);
-      }
-      if (style.rotate !== undefined) {
-        transform =
-          (transform || '') + rotatePart('rotate', style.rotate, degsfx);
-      }
-      if (style.skewX !== undefined) {
-        transform = transform || '';
-        transform += 'skewX(' + String(style.skewX) + ') ';
-      }
-      if (style.skewY !== undefined) {
-        transform = transform || '';
-        transform += 'skewY(' + String(style.skewY) + ') ';
-      }
-      if (style.skew !== undefined) {
-        transform = transform || '';
-        transform += 'skew(' + String(style.skew) + ') ';
+      if (skew !== undefined) {
+        transform += 'skew(' + String(skew) + ') ';
       }
     } else {
       for (let i = 0; i < orderLen; i++) {
         const p = transformOrder[i] as string;
         if (style[p] !== undefined) {
-          transform = transform || '';
           if (p === 'x' || p === 'y' || p === 'z') {
             if (!translateSet) {
-              transform += translatePart(style, is3DNode, pxsfx, def);
+              transform += translatePart(
+                style.x,
+                style.y,
+                style.z,
+                is3DNode,
+                pxsfx
+              );
               translateSet = true;
             }
           } else if (
@@ -922,7 +904,13 @@ const CSSPlugin: CSSRenderer = {
             p === 'scaleY' ||
             p === 'scaleZ'
           ) {
-            transform += scalePart(style, is3DNode);
+            transform += scalePart(
+              style.scale,
+              style.scaleX,
+              style.scaleY,
+              style.scaleZ,
+              is3DNode
+            );
           } else if (p === 'transformPerspective') {
             transform += 'perspective(' + String(style[p]) + ') ';
           } else if (p === 'rotate' || p === 'rotateZ') {

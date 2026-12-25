@@ -1,0 +1,492 @@
+/**
+ * Pins down what the DOM/SVG renderer writes, using stub elements that record
+ * every write. Some expectations describe known oddities (marked "quirk"):
+ * they are here to make a change of behaviour visible, not to bless it.
+ *
+ * Run `bun run build` first: the package is loaded from its `dist`.
+ */
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+
+/** Values of a tween, by property. */
+type Values = Record<string, unknown>;
+
+/** A tween as the renderer sees it. */
+interface Host extends Values {
+  /** Element being rendered */
+  node: unknown;
+  /** Object holding the tweened values */
+  object: Values;
+}
+
+/** The renderer hooks, called with a {@link Host} as `this`. */
+interface Renderer {
+  /** Prepares the node */
+  init(this: Host, object: Values, start: Values, end: Values | null): unknown;
+  /** Writes one frame */
+  update(this: Host, object: Values, t: number): void;
+  /** Changes the transform origin */
+  setOrigin(this: Host, origin: string): unknown;
+}
+
+/** What the tests use of the core. */
+interface Core {
+  /** Plug-ins by property */
+  Plugins: Record<string, unknown>;
+  /** Tween class */
+  Tween: {
+    /** Registered renderer */
+    Renderer: unknown;
+    new (
+      node: unknown,
+      values: Values
+    ): {
+      to(values: Values, duration: number): { start(time: number): unknown };
+    };
+  };
+  /** Advances every tween */
+  update(time: number): unknown;
+}
+
+const packages = path.join(import.meta.dirname, '../packages');
+const entry = path.join(packages, 'es6tween-plugin-render/dist/render.js');
+const skip = !existsSync(entry) && 'dist is missing: run `bun run build` first';
+
+/** Writes recorded since the last {@link render} call. */
+const writes: string[] = [];
+
+/**
+ * Creates a style that records what is written to it. Like the style of
+ * today's browsers it has both the plain and the `Webkit` names.
+ *
+ * @returns The style
+ */
+const createStyle = (): Values => {
+  const style: Values = {};
+  Object.defineProperty(style, 'setProperty', {
+    value: (name: string, value: unknown): void => {
+      writes.push(`setProperty ${name}=${String(value)}`);
+    }
+  });
+  for (const name of [
+    'transform',
+    'WebkitTransform',
+    'transformOrigin',
+    'WebkitTransformOrigin',
+    'perspective',
+    'WebkitPerspective',
+    'filter',
+    'WebkitFilter',
+    'display',
+    'visibility'
+  ]) {
+    style[name] = '';
+  }
+  return new Proxy(style, {
+    set(target, name, value): boolean {
+      writes.push(`${String(name)}=${String(value)}`);
+      target[String(name)] = value;
+      return true;
+    }
+  });
+};
+
+/** Element that records attribute, scroll and style writes. */
+class StubElement {
+  /** Marks the stub as a DOM element for the core */
+  nodeType = 1;
+  /** Recording style */
+  style: Values = createStyle();
+  /** Layout width */
+  offsetWidth = 200;
+  /** Layout height */
+  offsetHeight = 100;
+  /** Attributes set so far */
+  attributes: Map<string, string> = new Map();
+
+  /** @param value - Scroll offset to record */
+  set scrollTop(value: number) {
+    writes.push(`scrollTop=${value}`);
+  }
+
+  /**
+   * Records an attribute.
+   *
+   * @param name - Attribute name
+   * @param value - Attribute value
+   */
+  setAttribute(name: string, value: string): void {
+    writes.push(`@${name}=${value}`);
+    this.attributes.set(name, value);
+  }
+
+  /**
+   * Reads an attribute.
+   *
+   * @param name - Attribute name
+   * @returns Its value, or `null`
+   */
+  getAttribute(name: string): string | null {
+    return this.attributes.get(name) ?? null;
+  }
+
+  /**
+   * Records the removal of an attribute.
+   *
+   * @param name - Attribute name
+   */
+  removeAttribute(name: string): void {
+    writes.push(`-@${name}`);
+    this.attributes.delete(name);
+  }
+}
+
+/** Stub of an HTML element. */
+class StubHTML extends StubElement {}
+/** Stub of an SVG graphics element. */
+class StubSVG extends StubElement {
+  /**
+   * Bounding box of the element.
+   *
+   * @returns A fixed box
+   */
+  getBBox(): Values {
+    return { x: 10, y: 20, width: 300, height: 150 };
+  }
+}
+
+/**
+ * Loads the renderer with the DOM stubs in place: it probes them on load.
+ *
+ * @returns The renderer and the core it registered itself on
+ */
+const load = async (): Promise<{ renderer: Renderer; core: Core }> => {
+  Object.assign(globalThis, {
+    HTMLElement: StubHTML,
+    SVGElement: StubSVG,
+    SVGGraphicsElement: StubSVG,
+    window: { SVGElement: StubSVG },
+    document: { createElement: (): StubHTML => new StubHTML() }
+  });
+  const core = (await import(
+    path.join(packages, 'es6-tween/dist/index.js')
+  )) as unknown as Core;
+  const plugin = (await import(entry)) as { default: Renderer };
+  return { renderer: plugin.default, core };
+};
+
+const loaded = skip ? undefined : await load();
+
+/**
+ * Prepares a tween of `values` and hands it to the renderer.
+ *
+ * @param values - Values, own properties even when named `__proto__`
+ * @param options - Renderer options
+ * @param node - Element to render
+ * @returns The host, after `init()`
+ */
+const prepare = (
+  values: Array<[string, unknown]>,
+  options: Values = {},
+  node: StubElement = new StubHTML()
+): Host => {
+  writes.length = 0;
+  // `Object.fromEntries` defines own properties, whatever their name
+  const object: Values = Object.fromEntries(values);
+  const host: Host = { node, object };
+  const end = { ...options, ...Object.fromEntries(values) };
+  loaded!.renderer.init.call(host, object, Object.fromEntries(values), end);
+  return host;
+};
+
+/**
+ * Renders one frame and returns the writes it made.
+ *
+ * @param values - Values to render
+ * @param options - Renderer options
+ * @param node - Element to render
+ * @param t - Progress of the frame
+ * @returns The writes, in order
+ */
+const render = (
+  values: Array<[string, unknown]>,
+  options: Values = {},
+  node: StubElement = new StubHTML(),
+  t = 0.5
+): string[] => {
+  const host = prepare(values, options, node);
+  writes.length = 0;
+  loaded!.renderer.update.call(host, host.object, t);
+  return writes.slice();
+};
+
+await test('Render: each kind of property has its own write', { skip }, () => {
+  assert.deepEqual(
+    render([
+      ['opacity', 0.123456],
+      ['--hue', 12.5],
+      ['a--b', 1],
+      ['cx', 4.25],
+      ['scrollTop', '7'],
+      ['blur', '2px'],
+      ['color', 'rgb(1,2,3)'],
+      ['sepia', 0.5],
+      ['x', 1]
+    ]),
+    [
+      'opacity=0.123456',
+      'setProperty --hue=12.5',
+      'a--b=1',
+      '@cx=4.25',
+      'scrollTop=7',
+      'color=rgb(1,2,3)',
+      'WebkitTransform=translate3d(1px,0px,0px) ',
+      'WebkitFilter=blur(2px) sepia(0.5) '
+    ]
+  );
+});
+
+await test('Render: values are truncated, and written back', { skip }, () => {
+  const host = prepare(
+    [
+      ['left', 10.9],
+      ['bottom', -10.9],
+      ['width', 5.7],
+      ['height', 5.7],
+      ['x', 1.29],
+      ['y', -0.05],
+      ['rotateZ', 1.239],
+      ['rotateX', 1.23456],
+      ['scale', 1.23456],
+      ['skewX', NaN]
+    ],
+    { roundProps: ['width'] }
+  );
+  writes.length = 0;
+  loaded!.renderer.update.call(host, host.object, 0.5);
+  assert.deepEqual(writes, [
+    'left=10',
+    'bottom=-10',
+    'width=5',
+    'height=5.7',
+    'WebkitTransform=translate3d(1.2px,0px,0px) scale3d(1.234,1.234,1.234) ' +
+      'rotateX(1.23456) rotateZ(1.23deg) skewX(NaN) '
+  ]);
+  assert.equal(host.object.x, 1.2);
+  assert.equal(host.object.scale, 1.234);
+  // Quirk: truncation goes through 32-bit integers
+  assert.deepEqual(render([['left', 2 ** 31]]), ['left=-2147483648']);
+  assert.deepEqual(render([['x', 214748364.8]]), [
+    'WebkitTransform=translate3d(-214748364.8px,0px,0px) '
+  ]);
+});
+
+await test('Render: transform families and default order', { skip }, () => {
+  const one = 'scale3d(2,3,1) ';
+  // Quirk: one whole scale per name present, `scaleY` counting twice
+  assert.deepEqual(
+    render([
+      ['scaleY', 3],
+      ['scaleX', 2]
+    ]),
+    [`WebkitTransform=${one}${one}${one}`]
+  );
+  assert.deepEqual(
+    render([
+      ['scaleX', 2],
+      ['scale', 4]
+    ]),
+    ['WebkitTransform=scale3d(2,4,4) scale3d(2,4,4) ']
+  );
+  // Quirk: `scaleZ` alone is not in the default order
+  assert.deepEqual(render([['scaleZ', 2]]), []);
+  assert.deepEqual(
+    render([
+      ['skew', '1deg'],
+      ['skewY', 2],
+      ['rotate', '1turn'],
+      ['rotateY', 5],
+      ['z', 3],
+      ['transformPerspective', 400]
+    ]),
+    [
+      'WebkitTransform=perspective(400) translate3d(0px,0px,3px) rotateY(5) ' +
+        'rotate(1turn) skewY(2) skew(1deg) '
+    ]
+  );
+  assert.deepEqual(render([['x', undefined]]), []);
+  assert.deepEqual(render([['y', null]]), [
+    'WebkitTransform=translate3d(0px,0px,0px) '
+  ]);
+});
+
+await test('Render: custom transform order', { skip }, () => {
+  const order = ['rotate', 'translate', 'y', 'scaleZ', 'x'];
+  assert.deepEqual(
+    render(
+      [
+        ['x', 1],
+        ['y', 2],
+        ['rotate', 3],
+        ['translate', '4px'],
+        ['scaleZ', 5]
+      ],
+      { transformOrder: order }
+    ),
+    [
+      'WebkitTransform=rotate(3deg) translate(4px) translate3d(1px,2px,0px) ' +
+        'scale3d(1,1,5) '
+    ]
+  );
+  // Quirk: a short order is completed in place, on the array of the caller
+  assert.equal(order.length, 16);
+});
+
+await test('Render: a mutated default order is honoured', { skip }, () => {
+  const host = prepare([
+    ['x', 1],
+    ['rotate', 2]
+  ]);
+  // The default order is shared by every tween and exposed on them
+  const order = host.transformOrder as string[];
+  const saved = order.slice();
+  order.reverse();
+  try {
+    writes.length = 0;
+    loaded!.renderer.update.call(host, host.object, 0.5);
+    assert.deepEqual(writes, [
+      'WebkitTransform=rotate(2deg) translate3d(1px,0px,0px) '
+    ]);
+  } finally {
+    order.splice(0, order.length, ...saved);
+  }
+});
+
+await test('Render: SVG nodes get attributes without units', { skip }, () => {
+  const node = new StubSVG();
+  // Quirk: the missing unit is `0`, appended as text, so `y: 5` becomes `50`
+  assert.deepEqual(
+    render(
+      [
+        ['x', 2.5],
+        ['y', 5],
+        ['rotate', 45],
+        ['r', 3]
+      ],
+      { transformOrigin: '50% 10px' },
+      node
+    ),
+    [
+      '@r=3',
+      '@transform=translate(160,30) translate(2.50,50) rotate(45) translate(-160,-30) '
+    ]
+  );
+});
+
+await test('Render: clearProps applies to the last frame', { skip }, () => {
+  const options = { clearProps: ['r', 'opacity'] };
+  assert.deepEqual(render([['r', 3]], options, new StubSVG(), 0.9), ['@r=3']);
+  assert.deepEqual(render([['r', 3]], options, new StubSVG(), 1), [
+    '@r=3',
+    '-@r',
+    'opacity='
+  ]);
+});
+
+await test('Render: init and setOrigin', { skip }, () => {
+  const host = prepare([['display', 'block']], { transformOrigin: '50% 10px' });
+  // Quirk: the origin is written again for every static property of the style
+  assert.deepEqual(writes, [
+    'transformOrigin=50% 10px',
+    'display=block',
+    'display=block',
+    'WebkitTransformOrigin=50% 10px',
+    'WebkitTransformOrigin=50% 10px'
+  ]);
+  assert.equal(host.smoothOriginPrepend, 'translate3d(100px,10px, 0px) ');
+  assert.equal(host.transformOrigin, '50% 10px');
+  // Quirk: added to the previous origin, and formatted differently
+  loaded!.renderer.setOrigin.call(host, '10px 0%');
+  assert.equal(host.smoothOriginPrepend, 'translate3d( 110px,10px,0px)');
+  const object: Values = {};
+  const noEnd: Host = { node: new StubHTML(), object };
+  assert.equal(loaded!.renderer.init.call(noEnd, object, {}, null), false);
+});
+
+await test('Render: prefixed names replace plain ones', { skip }, () => {
+  // Quirk: the renderer looks for `Transform` (capital T), which no browser
+  // has, so the `Webkit` names win even where the plain ones are supported,
+  // and the tweened object is renamed too
+  const host = prepare([
+    ['filter', 'none'],
+    ['opacity', 1]
+  ]);
+  assert.deepEqual(Object.keys(host.object), ['opacity', 'WebkitFilter']);
+  loaded!.renderer.update.call(host, host.object, 0.5);
+  assert.deepEqual(writes.slice(-2), ['opacity=1', 'WebkitFilter=none']);
+});
+
+await test('Render: names of Object.prototype members', { skip }, () => {
+  const names = ['toString', 'constructor', '__proto__', 'hasOwnProperty'];
+  for (const name of names) {
+    // Quirk: taken for a plug-in, so never written
+    assert.deepEqual(render([[name, 1.5]]), [], name);
+  }
+  assert.deepEqual(render([['prototype', 1.5]]), ['prototype=1.5']);
+});
+
+await test('Render: names beyond any cache limit', { skip }, () => {
+  for (let i = 0; i < 3000; i++) {
+    render([[`--v${i}`, i]]);
+  }
+  const long = `--${'x'.repeat(5000)}`;
+  assert.deepEqual(
+    render([
+      ['--v0', 1],
+      ['--v2999', 2],
+      [long, 3],
+      ['opacity', 4]
+    ]),
+    [
+      'setProperty --v0=1',
+      'setProperty --v2999=2',
+      `setProperty ${long}=3`,
+      'opacity=4'
+    ]
+  );
+});
+
+await test('Render: plug-ins take over their property', { skip }, () => {
+  const { Plugins } = loaded!.core;
+  Plugins.opacity = {};
+  try {
+    assert.deepEqual(
+      render([
+        ['opacity', 1],
+        ['width', 2]
+      ]),
+      ['width=2']
+    );
+  } finally {
+    delete Plugins.opacity;
+  }
+  assert.deepEqual(render([['opacity', 1]]), ['opacity=1']);
+});
+
+await test('Render: registered renderer draws a tween', { skip }, () => {
+  const { Tween, update } = loaded!.core;
+  assert.equal(Tween.Renderer, loaded!.renderer);
+  const node = new StubHTML();
+  new Tween(node, { x: 0, opacity: 0 })
+    .to({ x: 100, opacity: 1 }, 1000)
+    .start(0);
+  update(0); // the first frame only prepares the node
+  writes.length = 0;
+  update(250);
+  assert.deepEqual(writes, [
+    'opacity=0.25',
+    'WebkitTransform=translate3d(25px,0px,0px) '
+  ]);
+});
