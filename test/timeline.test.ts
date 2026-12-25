@@ -262,4 +262,17 @@ describe('Timeline', () => {
     assert.equal(tl.update(100), false);
     assert.equal(a.obj.x, 100);
   });
+
+  it('animates its tweens without a startTime option', () => {
+    const tl = new Timeline();
+    const a = make(100);
+    tl.add(a.tween).start(1000);
+    assert.equal(a.tween._startTime, 0);
+    assert.equal(tl._duration, 100);
+    tl.update(1050);
+    assert.equal(a.obj.x, 50);
+    assert.equal(tl.update(1100), false);
+    assert.equal(a.obj.x, 100);
+    assert.equal(new Timeline().position.parseLabel('afterInit'), 0);
+  });
 });

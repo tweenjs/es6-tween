@@ -185,8 +185,19 @@ class Timeline extends Tween<TweenRecord, TimelineEventMap> {
     this._defaultParams = params;
     this.position = new PlaybackPosition();
     this.position.addLabel('afterLast', this._duration);
-    this.position.addLabel('afterInit', this._startTime);
+    this.position.addLabel('afterInit', this._floor());
     this._onStartCallbackFired = false;
+  }
+  /**
+   * Earliest start of a tween, on the clock of the timeline, which begins at 0.
+   * The `startTime` option has always been applied here too; without it
+   * `_startTime` is `now()`, a time of the outer clock that would delay every
+   * tween by the age of the process or page.
+   *
+   * @returns The `_startTime` set through the option, otherwise `0`
+   */
+  private _floor(): number {
+    return this._defaultParams?.startTime !== undefined ? this._startTime : 0;
   }
   /**
    * Calls `fn` once with the list of tweens.
@@ -476,7 +487,7 @@ class Timeline extends Tween<TweenRecord, TimelineEventMap> {
             typeof position !== 'undefined' ? position : 'afterLast',
             null
           );
-    item._startTime = Math.max(this._startTime, item._delayTime, offset);
+    item._startTime = Math.max(this._floor(), item._delayTime, offset);
     item._delayTime = offset;
     item._isPlaying = true;
     this._duration = longest(
