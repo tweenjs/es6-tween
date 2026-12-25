@@ -163,12 +163,32 @@ test('quirk: Bezier hands out, then zeroes, nested point values', () => {
   assert.deepEqual(nested, [0, 0]);
 });
 
-test('Bezier with more than 171 points overflows to NaN', () => {
-  const ones = (length: number): number[] => Array<number>(length).fill(1);
-  assert.ok(Math.abs((Bezier(ones(171), 0.5, 0) as number) - 1) < 1e-9);
-  // 171! does not fit in a double: Infinity / Infinity at both ends
-  assert.ok(Number.isNaN(Bezier(ones(172), 0.5, 0)));
-  assert.ok(Number.isNaN(Bezier(ones(5000), 0.5, 0)));
+test('Bezier works with more points than factorials allow', () => {
+  // Points on a straight line: the curve is that line, `n * k`
+  const ramp = (length: number): number[] =>
+    Array.from({ length }, (_, i) => i);
+  for (const length of [171, 172, 1000, 100_000]) {
+    const n = length - 1;
+    for (const k of [0, 0.001, 0.25, 0.5, 0.999, 1]) {
+      const got = Bezier(ramp(length), k, 0) as number;
+      assert.ok(Math.abs(got - n * k) <= 1e-9 * n, `${length} ${k} ${got}`);
+    }
+  }
+  const points = ramp(200).map((i) => ({ x: i }));
+  const record = { x: 0 };
+  Bezier(points, 0.5, record);
+  assert.ok(Math.abs(record.x - 99.5) < 1e-9);
+  const list = [0];
+  Bezier(
+    ramp(200).map((i) => [i]),
+    0.5,
+    list
+  );
+  assert.equal(list[0], record.x);
+  // Outside 0..1 a long curve is held at its ends
+  assert.equal(Bezier(ramp(200), -0.5, 0), 0);
+  assert.equal(Bezier(ramp(200), 1.5, 0), 199);
+  assert.ok(Number.isNaN(Bezier(ramp(200), NaN, 0)));
 });
 
 test('CatmullRom on open and closed paths', () => {
@@ -287,4 +307,10 @@ test('keys named like prototype members stay on the buffer', () => {
     assert.equal(Object.getPrototypeOf(buffer), Object.prototype);
   }
   assert.equal('evil' in {}, false);
+});
+
+test('Factorial and Bernstein end for endless degrees', () => {
+  assert.equal(Utils.Factorial(Infinity), Infinity);
+  assert.ok(Number.isNaN(Utils.Bernstein(Infinity, 3)));
+  assert.ok(Number.isNaN(Utils.Bernstein(1e12, 5)));
 });

@@ -184,7 +184,9 @@ const Interpolation: InterpolationCollection = {
     }
     const row = ROWS[n] ?? bernsteinRow(n);
     if (row === undefined) {
-      return bezierGeneric(v, k, b);
+      return isLongDegree(n)
+        ? bezierByKey(v, k, b)
+        : bezierGeneric(v, k, b);
     }
     const q = 1 - k;
 
@@ -576,6 +578,133 @@ function bezierGeneric(v: TweenList, k: number, b: TweenValue): TweenValue {
   }
 
   return b;
+}
+
+/**
+ * Tells whether a curve has too many points for factorials: from degree 171
+ * on every `Bernstein` coefficient is `NaN` or `Infinity`.
+ *
+ * @param n - Degree of the curve
+ * @returns `true` for an integer above `MAX_FACTORIAL`
+ */
+function isLongDegree(n: number): boolean {
+  return n > MAX_FACTORIAL && Number.isInteger(n);
+}
+
+/**
+ * Bernstein weights `C(n, i) * t^i * (1 - t)^(n - i)` of a long curve, without
+ * factorials or large powers: they are built outwards from the largest one by
+ * the ratio of neighbours, then scaled to add up to `1`, in linear time.
+ *
+ * Progress outside `0..1` is held at the nearer end. Extrapolating a curve of
+ * such a degree adds huge terms of alternating sign, and no digit of the
+ * result would be right.
+ *
+ * @param n - Degree of the curve
+ * @param k - Eased progress
+ * @returns `n + 1` weights
+ */
+function longWeights(n: number, k: number): number[] {
+  const t = k < 0 ? 0 : k > 1 ? 1 : k;
+  const q = 1 - t;
+  const weights = new Array<number>(n + 1).fill(NaN);
+  if (t !== t) {
+    return weights;
+  }
+  const mode = Math.min(n, Math.floor((n + 1) * t));
+  weights[mode] = 1;
+  let total = 1;
+  for (let i = mode; i < n; i++) {
+    const w = (weights[i] as number) * ((n - i) / (i + 1)) * (t / q);
+    weights[i + 1] = w;
+    total += w;
+  }
+  for (let i = mode; i > 0; i--) {
+    const w = (weights[i] as number) * (i / (n - i + 1)) * (q / t);
+    weights[i - 1] = w;
+    total += w;
+  }
+  for (let i = 0; i <= n; i++) {
+    weights[i] = (weights[i] as number) / total;
+  }
+  return weights;
+}
+
+/**
+ * `Bezier` with the weights computed once per call and the buffer walked key
+ * by key. Used for long curves.
+ *
+ * @param v - Control points
+ * @param k - Eased progress
+ * @param buffer - Current value after `Utils.Reset`: a number or a container
+ * @returns The interpolated value
+ */
+function bezierByKey(v: TweenList, k: number, buffer: TweenValue): TweenValue {
+  const n = v.length - 1;
+  const utils = Interpolation.Utils;
+  const long =
+    isLongDegree(n) &&
+    utils.Bernstein === BERNSTEIN &&
+    utils.Factorial === FACTORIAL &&
+    Math.pow === POW;
+  const weights = long ? longWeights(n, k) : [];
+  const coefficients: number[] = [];
+  for (let i = 0; i <= n; i++) {
+    if (long) {
+      coefficients.push(1);
+    } else {
+      weights.push(Math.pow(1 - k, n - i) * Math.pow(k, i));
+      coefficients.push(utils.Bernstein(n, i));
+    }
+  }
+
+  if (typeof buffer === 'number') {
+    let sum: number = buffer;
+    for (let i = 0; i <= n; i++) {
+      sum +=
+        (weights[i] as number) *
+        toNumber(v[i]) *
+        (coefficients[i] as number);
+    }
+    return sum;
+  }
+
+  const target = bag(buffer);
+  const keys = Array.isArray(buffer)
+    ? Array.from(buffer.keys())
+    : forInKeys(target);
+  for (const key of keys) {
+    if (typeof target[key] === 'number') {
+      let sum = 0;
+      for (let i = 0; i <= n; i++) {
+        sum +=
+          (weights[i] as number) *
+          toNumber(bag(v[i])[key]) *
+          (coefficients[i] as number);
+      }
+      target[key] = sum;
+    } else {
+      // Read every point, as the loop over short curves does
+      for (let i = 0; i <= n; i++) {
+        target[key] = bag(v[i])[key];
+      }
+    }
+  }
+  return buffer;
+}
+
+/**
+ * Keys a `for...in` loop visits, inherited enumerable ones included.
+ *
+ * @param record - Object to list
+ * @returns Its keys
+ */
+function forInKeys(record: TweenRecord): string[] {
+  const keys: string[] = [];
+  for (const key in record) {
+    keys.push(key);
+  }
+  return keys;
 }
 
 /**
