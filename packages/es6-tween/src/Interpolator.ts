@@ -137,6 +137,121 @@ function mergeTokens(from: TweenList, to: TweenList): void {
 }
 
 /**
+ * Frame function of an array interpolator.
+ *
+ * Each kind of value has its own factory on purpose: a closure then captures
+ * only the parameters of its factory. With all closures written inside
+ * {@link Interpolator}, JavaScriptCore allocated several scopes on every
+ * creation and Bun created small array and object interpolators far slower.
+ *
+ * @param from - Prepared start values
+ * @param to - Prepared end values
+ * @param output - Array that receives the values and is returned
+ * @returns The frame function
+ */
+function listInterpolator(
+  from: TweenList,
+  to: TweenList,
+  output: TweenList
+): InterpolatorFunction<unknown> {
+  return (t: number): unknown => {
+    for (let i = 0, len = from.length; i < len; i++) {
+      const f = from[i];
+      const e = to[i];
+      if (typeof f === 'number' && typeof e === 'number') {
+        // What `recompose` does for two numbers: equal ones are not written
+        if (f !== e) {
+          output[i] = f + (e - f) * t;
+        }
+      } else {
+        recompose(i, output, from, to, t);
+      }
+    }
+    return output;
+  };
+}
+
+/**
+ * Frame function of an object interpolator. See {@link listInterpolator} for
+ * why it is a factory of its own.
+ *
+ * @param from - Prepared start values
+ * @param to - Prepared end values
+ * @param output - Object that receives the values and is returned
+ * @returns The frame function
+ */
+function recordInterpolator(
+  from: TweenRecord,
+  to: TweenRecord,
+  output: TweenRecord
+): InterpolatorFunction<unknown> {
+  return (t: number): unknown => {
+    for (const i in from) {
+      const f = from[i];
+      const e = to[i];
+      if (typeof f === 'number' && typeof e === 'number') {
+        // What `recompose` does for two numbers: equal ones are not written
+        if (f !== e) {
+          output[i] = f + (e - f) * t;
+        }
+      } else {
+        recompose(i, output, from, to, t);
+      }
+    }
+    return output;
+  };
+}
+
+/**
+ * Frame function of two strings that were both split into tokens here.
+ *
+ * @param from - Tokens of the start string
+ * @param to - Tokens of the end string
+ * @returns The frame function
+ */
+function tokenInterpolator(
+  from: TweenList,
+  to: TweenList
+): InterpolatorFunction<string> {
+  return (t: number): string => joinTokens(from, to, t);
+}
+
+/**
+ * Frame function of everything else: strings that could not be joined
+ * directly. `origin` can change its kind between frames here, so the kind is
+ * tested on every frame.
+ *
+ * @param isArray - Whether the start value was a plain array
+ * @param origin - First output value
+ * @param from - Prepared start value
+ * @param to - Prepared end value
+ * @returns The frame function
+ */
+function genericInterpolator(
+  isArray: boolean,
+  origin: TweenValue,
+  from: TweenValue,
+  to: TweenValue
+): InterpolatorFunction<unknown> {
+  return (t: number): unknown => {
+    if (isArray) {
+      const fromList = from as TweenList;
+      for (let i = 0, len = fromList.length; i < len; i++) {
+        recompose(i, origin as TweenContainer, fromList, to as TweenList, t);
+      }
+    } else if (typeof origin === 'object') {
+      const fromRecord = from as TweenRecord;
+      for (const i in fromRecord) {
+        recompose(i, origin as TweenContainer, fromRecord, to as TweenRecord, t);
+      }
+    } else if (typeof origin === 'string') {
+      origin = recompose(0, 0, from, to, t, t, true);
+    }
+    return origin;
+  };
+}
+
+/**
  * Creates a function that interpolates between two values of the same shape:
  * strings with numbers inside, objects or arrays. Meant for plugins.
  *
@@ -205,71 +320,26 @@ function Interpolator(
       // `to` was made here from a string, so `recompose` would always take
       // its token-joining path: join the tokens directly.
       if (fresh && from.isString && to.isString) {
-        const fromTokens: TweenList = from;
-        const toTokens: TweenList = to;
-        return (t: number): string => joinTokens(fromTokens, toTokens, t);
+        return tokenInterpolator(from, to);
       }
     }
   }
   // One closure per kind of value, so a frame does not test the kind again;
   // number pairs, the common case, are interpolated without a call.
   if (isArray) {
-    const fromList = from as TweenList;
-    const toList = to as TweenList;
-    const output = origin as TweenList;
-    return (t: number): unknown => {
-      for (let i = 0, len = fromList.length; i < len; i++) {
-        const f = fromList[i];
-        const e = toList[i];
-        if (typeof f === 'number' && typeof e === 'number') {
-          // What `recompose` does for two numbers: equal ones are not written
-          if (f !== e) {
-            output[i] = f + (e - f) * t;
-          }
-        } else {
-          recompose(i, output, fromList, toList, t);
-        }
-      }
-      return output;
-    };
+    return listInterpolator(
+      from as TweenList,
+      to as TweenList,
+      origin as TweenList
+    );
   } else if (typeof origin === 'object') {
-    const fromRecord = from as TweenRecord;
-    const toRecord = to as TweenRecord;
-    const output = origin as TweenRecord;
-    return (t: number): unknown => {
-      for (const i in fromRecord) {
-        const f = fromRecord[i];
-        const e = toRecord[i];
-        if (typeof f === 'number' && typeof e === 'number') {
-          // What `recompose` does for two numbers: equal ones are not written
-          if (f !== e) {
-            output[i] = f + (e - f) * t;
-          }
-        } else {
-          recompose(i, output, fromRecord, toRecord, t);
-        }
-      }
-      return output;
-    };
+    return recordInterpolator(
+      from as TweenRecord,
+      to as TweenRecord,
+      origin as TweenRecord
+    );
   }
-  // Everything else (strings that could not be joined directly); kept as it
-  // was, because `origin` can change its kind between frames here.
-  return (t: number): unknown => {
-    if (isArray) {
-      const fromList = from as TweenList;
-      for (let i = 0, len = fromList.length; i < len; i++) {
-        recompose(i, origin as TweenContainer, fromList, to as TweenList, t);
-      }
-    } else if (typeof origin === 'object') {
-      const fromRecord = from as TweenRecord;
-      for (const i in fromRecord) {
-        recompose(i, origin as TweenContainer, fromRecord, to as TweenRecord, t);
-      }
-    } else if (typeof origin === 'string') {
-      origin = recompose(0, 0, from, to, t, t, true);
-    }
-    return origin;
-  };
+  return genericInterpolator(isArray, origin, from, to);
 }
 
 export default Interpolator;
