@@ -99,7 +99,9 @@ const splitPath = function (value: string): string[] {
  * @param value - Dotted path
  * @param targ - Object to resolve the path in
  * @returns The value at the path; parts that do not exist are skipped, and
- * the object itself is returned when the first part does not exist
+ * the object itself is returned when the first part does not exist. Only own
+ * members count: the path comes from markup, and `constructor` or
+ * `__proto__` would otherwise lead to built-ins
  */
 const _parseDot = function (
   value: string,
@@ -110,12 +112,15 @@ const _parseDot = function (
   if (values.length !== 1) {
     const t = values[0] as string;
     // `targ[t]` is read twice, as before, in case it is a getter
-    if (targ[t] !== undefined) {
+    if (Object.hasOwn(targ, t) && targ[t] !== undefined) {
       let prev: unknown = targ[t];
       for (let i = 1, len = values.length; i < len; i++) {
         // named `prev[curr]` as before: Bun quotes the expression in errors
         const curr = values[i] as string;
-        const next = (prev as Record<string, unknown>)[curr];
+        const next =
+          prev !== null && Object.hasOwn(prev as object, curr)
+            ? (prev as Record<string, unknown>)[curr]
+            : undefined;
         if (next !== undefined) {
           prev = next;
         }
@@ -127,12 +132,14 @@ const _parseDot = function (
   return targ;
 };
 
-const JSONTypes: Record<string, number | boolean> = {
-  Infinity: Infinity,
-  true: true,
-  false: false,
-  NaN: NaN
-};
+/**
+ * Keywords of option strings. Without a prototype, so that `"__proto__"` or
+ * `"toString"` in markup is an ordinary word and not a built-in.
+ */
+const JSONTypes: Record<string, number | boolean> = Object.assign(
+  Object.create(null) as Record<string, number | boolean>,
+  { Infinity: Infinity, true: true, false: false, NaN: NaN }
+);
 
 /** {@link scanString} flag: an ASCII letter, like `/[A-Za-z]/`. */
 const HAS_ALPHA = 1;
