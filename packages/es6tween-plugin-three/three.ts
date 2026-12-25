@@ -73,7 +73,10 @@ const component = (
   axis: Axis
 ): EngineValue => {
   const vector = source ? source[prop] : undefined;
-  return typeof vector === 'object' ? vector[axis] : undefined;
+  // `typeof null` is `'object'` too
+  return typeof vector === 'object' && vector !== null
+    ? vector[axis]
+    : undefined;
 };
 
 /**
@@ -109,8 +112,17 @@ export const engine: TweenPlugin<EngineState, EngineProps> = {
    * @param end - Target values given under the plugin property
    * @param property - Engine name the plugin was triggered by
    */
-  init(start: EngineProps | undefined, end: EngineProps, property: string): void {
+  init(
+    start: EngineProps | undefined,
+    given: EngineProps | null | undefined,
+    property: string
+  ): void {
     const t = this;
+    // `three: null` asks for nothing
+    const end: EngineProps = given || {};
+    // A plain object given together with start values is not tweened by the
+    // core: there is nothing to read, and no frame will ask for an update
+    const object: EngineProps = t.object || {};
     let target: EngineProps;
     let vS: EngineProps;
     let _noLoopCall = true;
@@ -121,10 +133,10 @@ export const engine: TweenPlugin<EngineState, EngineProps> = {
       (node as { nodeType?: unknown }).nodeType === undefined
     ) {
       target = node;
-      vS = t.object;
+      vS = object;
       _noLoopCall = false;
     } else {
-      target = vS = t.object;
+      target = vS = object;
     }
     const vE = t._valuesEnd;
     const is3DEngine = property === 'three' || property === 'babylon';
@@ -304,7 +316,8 @@ export const engine: TweenPlugin<EngineState, EngineProps> = {
         const callVal = call[p];
         const targ = target[p];
         if (typeof callVal === 'object' && typeof targ === 'object') {
-          for (const p2 in callVal) {
+          // A target vector may be `null`: nothing to write into
+          for (const p2 in targ === null ? null : callVal) {
             // Component names come from user data: never reach a prototype
             if (
               p2 !== '__proto__' &&

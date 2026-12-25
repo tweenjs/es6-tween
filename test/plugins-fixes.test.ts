@@ -356,3 +356,25 @@ await test('scroll and scrollfast take relative values', { skip }, () => {
     .update(50);
   assert.equal(moved.style.transform, 'translate3d(0px,-60px,0px)');
 });
+
+await test('three takes null vectors and missing values', { skip }, () => {
+  const mesh = { position: null, rotation: { x: 0 } };
+  new Tween(mesh)
+    .to({ three: { position: { x: 1 }, rotation: { x: 2 } } }, 100)
+    .start(0)
+    .update(50);
+  assert.equal(mesh.position, null);
+  assert.equal(mesh.rotation.x, 1);
+  const other = { position: { x: 1 } };
+  new Tween(other)
+    .to({ three: { position: null } }, 100)
+    .start(0)
+    .update(50);
+  new Tween(other).to({ three: null }, 100).start(0).update(50);
+  // Start values beside a plain object leave the core without an object
+  new Tween(other, { three: {} })
+    .to({ three: { position: { x: 5 } } }, 100)
+    .start(0)
+    .update(50);
+  assert.equal(other.position.x, 1);
+});
