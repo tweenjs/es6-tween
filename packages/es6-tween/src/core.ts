@@ -178,7 +178,8 @@ const _requestTick = (): void => {
   const callbacks = _onRequestTick;
   for (let i = 0; i < callbacks.length; i++) {
     // `i < callbacks.length` guarantees the slot is filled
-    callbacks[i]!();
+    const fn = callbacks[i]!;
+    fn();
   }
 };
 
