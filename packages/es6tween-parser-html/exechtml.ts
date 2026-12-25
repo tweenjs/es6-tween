@@ -289,9 +289,48 @@ const parseAttribute = function <V>(json: string | null): V | null {
 };
 
 /**
+ * Runs the animation declared on one element, if any.
+ *
+ * @param originalTarget - Element of the page
+ */
+const parseElement = function (originalTarget: Element): void {
+  // Parsed in the same order as always, so the same attribute throws
+  // first; `anim-on` and `anim-target` are only read for animated elements
+  const _from = parseAttribute<TweenValues>(
+    originalTarget.getAttribute(AttrInfo.from)
+  );
+  const _to = parseAttribute<TweenValues>(
+    originalTarget.getAttribute(AttrInfo.to)
+  );
+  const rawOpts = parseAttribute<RawOptions>(
+    originalTarget.getAttribute(AttrInfo.opts)
+  );
+
+  if (!_from && !_to) {
+    return;
+  }
+
+  const attrOn = originalTarget.getAttribute(AttrInfo.onEv);
+  const attrTarget = originalTarget.getAttribute(AttrInfo.targ);
+  const elem: Target | null = attrTarget
+    ? Selector(attrTarget, true)
+    : originalTarget;
+  runTween(
+    elem,
+    _from,
+    _to,
+    parseOptions(rawOpts || {}),
+    originalTarget,
+    attrOn
+  );
+};
+
+/**
  * Runs the animations declared on the elements of the page with the
  * attributes `anim-from`, `anim-to`, `anim-opts`, `anim-on` and
- * `anim-target`. Called once when the module is imported.
+ * `anim-target`. Called once when the module is imported. An element whose
+ * animation cannot be read or started is reported with `console.warn` and
+ * skipped.
  *
  * @example
  * ```html
@@ -307,36 +346,17 @@ export function parseAttributes(): void {
   const allElem = document.querySelectorAll('*');
   for (let i = 0, len = allElem.length; i < len; i++) {
     const originalTarget = allElem[i] as Element;
-
-    // Parsed in the same order as always, so the same attribute throws
-    // first; `anim-on` and `anim-target` are only read for animated elements
-    const _from = parseAttribute<TweenValues>(
-      originalTarget.getAttribute(AttrInfo.from)
-    );
-    const _to = parseAttribute<TweenValues>(
-      originalTarget.getAttribute(AttrInfo.to)
-    );
-    const rawOpts = parseAttribute<RawOptions>(
-      originalTarget.getAttribute(AttrInfo.opts)
-    );
-
-    if (!_from && !_to) {
-      continue;
+    // The attributes may be user content: one bad element must not stop the
+    // others, or fail the import that runs this scan
+    try {
+      parseElement(originalTarget);
+    } catch (error) {
+      console.warn(
+        'es6tween-parser-html: skipped an element whose animation failed',
+        originalTarget,
+        error
+      );
     }
-
-    const attrOn = originalTarget.getAttribute(AttrInfo.onEv);
-    const attrTarget = originalTarget.getAttribute(AttrInfo.targ);
-    const elem: Target | null = attrTarget
-      ? Selector(attrTarget, true)
-      : originalTarget;
-    runTween(
-      elem,
-      _from,
-      _to,
-      parseOptions(rawOpts || {}),
-      originalTarget,
-      attrOn
-    );
   }
 }
 
