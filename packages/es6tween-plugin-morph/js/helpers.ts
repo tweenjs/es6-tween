@@ -327,13 +327,54 @@ const straightenBadCurves = (points: Array<Point | Point[]>): void => {
 };
 
 /**
+ * Digits of a number that can matter: no more are needed to round the
+ * smallest number correctly, and a whole number this long is `Infinity`.
+ */
+const MAX_DIGITS = 1100;
+
+/** A run of digits longer than {@link MAX_DIGITS}, and what is before it. */
+const LONG_DIGITS = new RegExp(`(\\.?)([0-9]{${MAX_DIGITS + 1},})`, 'g');
+
+/**
+ * Shortens the numbers of path data that have thousands of digits, without
+ * changing their value. `svg-points` looks for a minus sign behind every
+ * digit of a run, so its time grows with the square of the length of the run:
+ * 80,000 digits took eight seconds.
+ *
+ * @param d - Path data
+ * @returns Path data with at most {@link MAX_DIGITS} digits in a row
+ */
+const shortenNumbers = (d: string): string =>
+  d.length <= MAX_DIGITS
+    ? d
+    : d.replace(LONG_DIGITS, (_run, dot: string, digits: string) => {
+        if (dot) {
+          return dot + digits.slice(0, MAX_DIGITS);
+        }
+        // Zeros in front do not count
+        let start = 0;
+        while (start < digits.length - 1 && digits[start] === '0') {
+          start++;
+        }
+        return digits.slice(start, start + MAX_DIGITS);
+      });
+
+/**
  * Reads the points of a shape. Every arc in them can be converted to curves.
  *
  * @param shape - Shape to read
  * @returns The points
  */
 export const safePoints = (shape: ShapeType): Point[] => {
-  const points = toPoints(shape);
+  if (shape?.type === 'g' && Array.isArray(shape.shapes)) {
+    // As `toPoints`: a list per child, which its declaration does not tell
+    return shape.shapes.map(safePoints) as unknown as Point[];
+  }
+  const points = toPoints(
+    shape?.type === 'path' && typeof shape.d === 'string'
+      ? { ...shape, d: shortenNumbers(shape.d) }
+      : shape
+  );
   straightenBadCurves(points);
   return points;
 };

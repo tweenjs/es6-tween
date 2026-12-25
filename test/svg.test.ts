@@ -331,6 +331,14 @@ await test('morph approximates shapes of any size', { skip }, () => {
   }
 });
 
+await test('morph reads numbers with very many digits', { skip }, () => {
+  // `svg-points` alone needs a quarter of an hour for this
+  const digits = '1'.repeat(1_000_000);
+  const start = `M0,0L0.${digits},${'0'.repeat(5000)}7L5,5`;
+  const frame = tween('morph', new SVGPathElement('path'), start, 'M0,0L1,1L5,5');
+  assert.deepEqual(frame(0), ['path d=M0,0L0.1111111111111111,7L5,5']);
+});
+
 await test('draw writes the dash offset and array', { skip }, () => {
   const frame = tween(
     'draw',
