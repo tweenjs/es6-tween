@@ -631,8 +631,9 @@ export function bezier(options: BezierOptions): PhysicsEasing {
   for (let k = 0; k < points.length - 1; k++) {
     const pointA = points[k] as BezierPoint;
     const pointB = points[k + 1] as BezierPoint;
-    const controlA = pointA.cp[pointA.cp.length - 1] as CurvePoint;
-    const controlB = pointB.cp[0] as CurvePoint;
+    // An anchor with an empty `cp` is its own control point
+    const controlA = pointA.cp[pointA.cp.length - 1] ?? pointA;
+    const controlB = pointB.cp[0] ?? pointB;
     segments.push({ p0: pointA, p1: controlA, p2: controlB, p3: pointB });
   }
 

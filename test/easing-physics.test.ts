@@ -313,3 +313,22 @@ await test('Gravity ends for every option', { skip }, () => {
   );
   assert.equal(out.trim(), '0 1');
 });
+
+await test('A bezier anchor without control points is its own', { skip }, async () => {
+  const P = await load();
+  const bare = P.bezier({
+    points: [
+      { x: 0, y: 0, cp: [] },
+      { x: 1, y: 1, cp: [] }
+    ]
+  });
+  const explicit = P.bezier({
+    points: [
+      { x: 0, y: 0, cp: [{ x: 0, y: 0 }] },
+      { x: 1, y: 1, cp: [{ x: 1, y: 1 }] }
+    ]
+  });
+  for (const t of [-1, 0, 0.3, 0.5, 1, 2]) {
+    assert.equal(bare(t), explicit(t), `t = ${t}`);
+  }
+});
