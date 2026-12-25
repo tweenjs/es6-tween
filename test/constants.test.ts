@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { Tween } from '../packages/es6-tween/src/index.ts';
 import * as utils from '../packages/es6-tween/src/constants.ts';
 import type {
   DecomposedString,
@@ -414,13 +415,18 @@ await test('SET_NESTED expands dotted and indexed keys in place', () => {
     [{ 'a.b': 1, a: { b: 0, c: 3 } }, { a: { b: 1, c: 3 } }],
     [{ p: { 'x.y': 1 } }, { p: { x: { y: 1 } } }],
     [{ p: { q: { 'x.y': 1 } } }, { p: { q: { x: { y: 1 } } } }],
-    // Legacy: keys below the third level stay, and `a.b[0].c` puts `c` on an
-    // array instead of an object
+    [{ 'a.b[0].c': 1 }, { a: { b: [{ c: 1 }] } }],
+    [{ 'a[0][1]': 1 }, { a: [Object.assign([], { 1: 1 })] }],
+    // A value that can hold nothing gives way
+    [{ a: null, 'a.b': 1 }, { a: { b: 1 } }],
+    [{ a: 5, 'a.b': 1 }, { a: { b: 1 } }],
+    // A list keeps its elements
+    [Object.assign([{ x: 1 }, 2], { '0.x': 5 }), [{ x: 5 }, 2]],
+    // Legacy: keys below the third level stay
     [
       { p: { q: { r: { 'x.y': 1 } } } },
       { p: { q: { r: { 'x.y': 1 } } } }
-    ],
-    [{ 'a.b[0].c': 1 }, { a: { b: [Object.assign([], { c: 1 })] } }]
+    ]
   ];
   for (const [input, expected] of cases) {
     const label = JSON.stringify(input);
@@ -433,22 +439,132 @@ await test('SET_NESTED expands dotted and indexed keys in place', () => {
   assert.throws(() => SET_NESTED(Object.freeze({ 'a.b': 1 })), TypeError);
 });
 
-await test(
-  'SET_NESTED does not write to built-in prototypes',
-  { todo: 'Known bug: prototype pollution (CWE-1321)' },
-  () => {
-    const builtIn = Object.prototype as unknown as Record<string, unknown>;
-    for (const key of [
-      '__proto__.polluted',
-      'constructor.prototype.polluted',
-      'a.__proto__.polluted'
+/** Objects shared by the whole program that must never change. */
+const SHARED: readonly object[] = [
+  Object.prototype,
+  Array.prototype,
+  Function.prototype,
+  Object,
+  Array,
+  Object.prototype.toString,
+  Object.prototype.hasOwnProperty
+];
+
+/**
+ * Runs code and fails when it leaves a property on a shared object. Such a
+ * property is removed again, so that one failure does not cause others.
+ *
+ * @param label - Text of the failure
+ * @param code - Code to run
+ */
+const keepsShared = (label: string, code: () => void): void => {
+  const before = SHARED.map((object) => new Set(Reflect.ownKeys(object)));
+  try {
+    code();
+  } finally {
+    const added = SHARED.flatMap((object, i) =>
+      Reflect.ownKeys(object).filter((key) => {
+        const isNew = !before[i]?.has(key);
+        return isNew && Reflect.deleteProperty(object, key);
+      })
+    );
+    assert.deepEqual(added, [], label);
+  }
+};
+
+await test('isUnsafeKey knows the three names', () => {
+  for (const key of ['__proto__', 'constructor', 'prototype']) {
+    assert.equal(utils.isUnsafeKey(key), true, key);
+  }
+  for (const key of ['', 'x', '__proto_', 'prototypf', 'constructos', 'a.__proto__']) {
+    assert.equal(utils.isUnsafeKey(key), false, key);
+  }
+});
+
+await test('Security: dotted keys cannot reach shared objects', () => {
+  for (const key of [
+    '__proto__.p',
+    '__pro]to__.p',
+    '_]_proto__.p',
+    '__proto__[p]',
+    '__proto__[0]',
+    'constructor.p',
+    'constructor.prototype.p',
+    'a.__proto__.p',
+    'a.b.__proto__.p',
+    'a[0].__proto__.p',
+    'a[0].constructor.prototype.p',
+    'a.constructor.prototype.p',
+    'toString.p',
+    'hasOwnProperty.call'
+  ]) {
+    for (const make of [
+      (): object => ({ [key]: 1 }),
+      (): object => ({ a: { [key]: 1 } }),
+      (): object => ({ a: { b: { [key]: 1 } } })
     ]) {
-      try {
-        SET_NESTED({ [key]: 1 });
-        assert.equal(Object.hasOwn(builtIn, 'polluted'), false, key);
-      } finally {
-        delete builtIn['polluted'];
+      const label = JSON.stringify(make());
+      keepsShared(label, () => SET_NESTED(make()));
+      keepsShared(`end ${label}`, () => {
+        const tween = new Tween({ x: 0, a: { b: {} } }).to(make(), 10).start(0);
+        tween.update(5);
+        tween.update(10);
+      });
+      keepsShared(`start ${label}`, () => {
+        new Tween(make()).to({ x: 1 }, 10).start(0).update(5);
+      });
+    }
+  }
+  assert.deepEqual(SET_NESTED({ '__proto__.p': 1, 'a.b': 1 }), { a: { b: 1 } });
+});
+
+await test('Security: own keys from JSON cannot reach shared objects', () => {
+  const values = ['5', '"5px"', '["a","b"]', '{"p":1}', '{"p":"1px"}', '[["1"]]'];
+  for (const key of ['__proto__', 'constructor', 'prototype', 'toString']) {
+    for (const a of values) {
+      for (const b of [...values, undefined]) {
+        const flat = (v?: string): TweenRecord =>
+          JSON.parse(v ? `{"${key}":${v}}` : '{}') as TweenRecord;
+        const deep = (v?: string): TweenRecord => ({ n: flat(v) });
+        const label = `${key}: ${a} to ${b}`;
+        keepsShared(label, () => {
+          recompose(key, {}, flat(a), flat(b), 0.5, 0.5);
+          recompose('n', { n: {} }, deep(a), deep(b), 0.5, 0.5);
+          for (const obj of [{ n: {} }, deep(a)]) {
+            const from = deep(a);
+            const to = deep(b);
+            decompose('n', obj, from, to);
+          }
+          const tween = new Tween(deep(a)).to(deep(b), 10).start(0);
+          tween.update(5);
+          tween.update(10);
+        });
       }
     }
   }
-);
+  const copy = deepCopy(JSON.parse('{"__proto__":{"admin":1},"x":1}')) as object;
+  assert.equal(Object.getPrototypeOf(copy), Object.prototype);
+  assert.deepEqual(copy, { x: 1 });
+});
+
+await test('constructor and prototype are plain names on an own value', () => {
+  const object = { a: { constructor: 0, prototype: { x: 0 } } };
+  new Tween(object)
+    .to({ a: { constructor: 10, prototype: { x: 4 } } }, 10)
+    .start(0)
+    .update(5);
+  assert.deepEqual(object, { a: { constructor: 5, prototype: { x: 2 } } });
+  // Not when the name is only inherited, or leads to a class
+  class Item {
+    static limit = 1;
+    x = 0;
+  }
+  const item = { a: new Item(), type: Item };
+  new Tween(item)
+    .to({ a: { x: 2, constructor: { limit: 9 } }, type: { prototype: { x: 9 } } }, 10)
+    .start(0)
+    .update(10);
+  assert.equal(item.a.x, 2);
+  assert.equal(Item.limit, 1);
+  assert.equal(Object.hasOwn(Item.prototype, 'x'), false);
+});

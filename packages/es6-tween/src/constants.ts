@@ -149,8 +149,65 @@ const isStringList = (value: TweenValue): value is TweenList =>
   Array.isArray(value) && !!value.isString;
 
 /**
+ * Tells whether a single key leads from an object to a prototype or a class
+ * that the whole program shares: `__proto__`, `constructor` and `prototype`.
+ * Keys that come from data must not be followed through these names
+ * (prototype pollution, CWE-1321).
+ *
+ * It judges one step, not a path: `"a.__proto__.b"` has to be split first.
+ *
+ * @param key - One property name
+ * @returns `true` for the three unsafe names
+ * @example
+ * ```ts
+ * import { utils } from 'es6-tween';
+ *
+ * utils.isUnsafeKey('__proto__'); // true
+ * utils.isUnsafeKey('x'); // false
+ * ```
+ */
+export const isUnsafeKey = (key: string): boolean => {
+  // Runs for every nested key on every frame: most keys leave at the length
+  const { length } = key;
+  return length === 9
+    ? key === '__proto__' || key === 'prototype'
+    : length === 11 && key === 'constructor';
+};
+
+/**
+ * Tells whether the tween must leave `key` of `target` alone, for a key that
+ * {@link isUnsafeKey} reports. The rule: `__proto__` is never followed;
+ * `constructor` and `prototype` are ordinary names only where the animated
+ * object has a property of its own with that name that is not a function.
+ *
+ * @param target - Container that would be read and written
+ * @param key - Unsafe key
+ * @returns `true` when the key leads out of the user's own values
+ */
+const leadsOutside = (target: TweenContainer, key: string): boolean =>
+  key === '__proto__' ||
+  typeof target !== 'object' ||
+  target === null ||
+  !Object.hasOwn(target, key) ||
+  typeof bag(target)[key] === 'function';
+
+/**
+ * Tells whether a value was not found in the user's data but is a method that
+ * every object or array inherits, such as `toString`.
+ *
+ * @param value - Value that was read
+ * @param key - Key it was read from
+ * @returns `true` for a method of `Object.prototype` or `Array.prototype`
+ */
+const isBuiltInMethod = (value: TweenValue, key: TweenKey): boolean =>
+  typeof value === 'function' &&
+  (value === (Object.prototype as unknown as TweenRecord)[key] ||
+    value === (Array.prototype as unknown as TweenRecord)[key]);
+
+/**
  * Copies a value: objects are copied recursively, arrays are copied one level
- * deep, primitives, functions and DOM nodes are returned as they are.
+ * deep, primitives, functions and DOM nodes are returned as they are. A key
+ * named `__proto__` is left out.
  *
  * @param source - Value to copy
  * @returns The copy
@@ -174,7 +231,9 @@ export function deepCopy(source: TweenValue): TweenValue {
   }
   const target: TweenRecord = {};
   for (const prop in source) {
-    target[prop] = deepCopy(source[prop]);
+    if (prop !== '__proto__') {
+      target[prop] = deepCopy(source[prop]);
+    }
   }
   return target;
 }
@@ -566,6 +625,9 @@ export function decompose(
   from: TweenContainer,
   to: TweenContainer
 ): unknown {
+  if (typeof prop === 'string' && isUnsafeKey(prop) && leadsOutside(obj, prop)) {
+    return false;
+  }
   const fromBag = bag(from);
   const toBag = bag(to);
   const fromValue = fromBag[prop];
@@ -851,6 +913,9 @@ export function recompose(
 ): TweenValue {
   // In string mode there is no output container and `from`/`to` are values.
   const objBag = obj as TweenRecord;
+  if (typeof prop === 'string' && isUnsafeKey(prop) && leadsOutside(objBag, prop)) {
+    return undefined;
+  }
   const fromBag = from as TweenRecord;
   const fromValue = stringBuffer ? from : fromBag[prop];
   const toValue = stringBuffer ? to : (to as TweenRecord)[prop];
@@ -868,7 +933,12 @@ export function recompose(
       return objBag[prop];
     }
     if (isStringList(fromValue) && isStringList(toValue)) {
-      const STRING_BUFFER = recomposeString(fromValue, toValue, t, originalT);
+      const STRING_BUFFER = recomposeString(
+        fromValue,
+        toValue,
+        t,
+        originalT
+      );
       if (!stringBuffer) {
         objBag[prop] = STRING_BUFFER;
       }
@@ -882,6 +952,9 @@ export function recompose(
           continue;
         }
         const target = objBag[prop] as TweenContainer;
+        if (isBuiltInMethod(target as TweenValue, prop)) {
+          break;
+        }
         if (typeof f === 'number' && typeof e === 'number') {
           lerpInto(bag(target), i, f, e, t);
         } else {
@@ -898,13 +971,22 @@ export function recompose(
           continue;
         }
         const target = objBag[prop] as TweenContainer;
+        if (isBuiltInMethod(target as TweenValue, prop)) {
+          break;
+        }
         if (typeof f === 'number' && typeof e === 'number') {
+          if (isUnsafeKey(i) && leadsOutside(target, i)) {
+            continue;
+          }
           lerpInto(bag(target), i, f, e, t);
         } else {
           recompose(i, target, fromValue, toValue, t, originalT);
         }
       }
     }
+  } else if (isBuiltInMethod(toValue, prop)) {
+    // The end values have no such key: `toString` and the like are inherited
+    return fromValue;
   } else if (typeof fromValue === 'number') {
     if (typeof toValue === 'string') {
       const value = fromValue + relative(toValue) * t;
@@ -963,70 +1045,60 @@ const splitPath = (path: string): string[] => {
   return tokens;
 };
 /**
+ * Tells whether a path may go on into the value found at one of its steps.
+ *
+ * @param target - Container the step was looked up in
+ * @param key - Step
+ * @param value - Value found there
+ * @returns `true` for objects, and for functions the container itself holds;
+ * an inherited method such as `toString` is shared by the whole program
+ */
+const canEnter = (
+  target: TweenRecord,
+  key: TweenKey,
+  value: TweenValue
+): value is TweenContainer =>
+  isContainer(value) ||
+  (typeof value === 'function' && Object.hasOwn(target, key));
+
+/**
  * Moves the value stored under a dot/bracket notation key to its nested
- * location: `{'a.b': 1}` becomes `{a: {b: 1}}`.
+ * location: `{'a.b': 1}` becomes `{a: {b: 1}}`. Missing containers on the way
+ * are created, and so are those hidden by a value that can hold nothing.
+ *
+ * A key with `__proto__`, `constructor` or `prototype` among its steps is
+ * removed together with its value (CWE-1321).
  *
  * @param obj - Container holding the key; updated in place
  * @param property - Key in dot/bracket notation, e.g. `"scale.x"` or `"a[0]"`
- * @returns The innermost value or container that was reached
  */
-const propExtract = function (
-  obj: TweenContainer,
-  property: string
-): TweenValue {
-  const root = bag(obj);
-  const value = root[property];
+const propExtract = (obj: TweenContainer, property: string): void => {
+  let target = bag(obj);
+  const value = target[property];
+  target[property] = null;
+  delete target[property];
+  // Names at even positions, separators at odd ones
   const props = splitPath(property);
-  const propsLastIndex = props.length - 1;
-  let lastArr = Array.isArray(obj);
-  let lastObj = typeof obj === 'object' && !lastArr;
-  if (lastObj) {
-    root[property] = null;
-    delete root[property];
-  } else if (Array.isArray(obj)) {
-    // Legacy behaviour: the index is coerced from the property name
-    obj.splice(Number(property), 1);
+  const last = props.length - 1;
+  // Checked on the steps, not on the key: splitting drops every `]`, so
+  // `__pro]to__.x` only becomes `__proto__` here
+  for (let i = 0; i <= last; i += 2) {
+    if (isUnsafeKey(props[i]!)) {
+      return;
+    }
   }
-  return props.reduce<TweenValue>((nested, token, index) => {
-    const target = nested as TweenRecord;
-    let prop: TweenKey = token;
-    if (lastArr) {
-      if (prop !== '.' && prop !== '[') {
-        prop = Number(prop);
-      }
+  let isIndex = Array.isArray(obj);
+  for (let i = 0; i < last; i += 2) {
+    const key: TweenKey = isIndex ? Number(props[i]) : props[i]!;
+    isIndex = props[i + 1] === '[';
+    let next = target[key];
+    if (!canEnter(target, key, next)) {
+      next = isIndex ? [] : {};
+      target[key] = next;
     }
-    const nextProp = props[index + 1];
-    const nextIsArray = nextProp === '[';
-    if (prop === '.' || prop === '[') {
-      if (prop === '.') {
-        lastObj = true;
-        lastArr = false;
-      } else if (prop === '[') {
-        lastObj = false;
-        lastArr = true;
-      }
-      return nested;
-    } else if (target[prop] === undefined) {
-      if (lastArr || lastObj) {
-        target[prop] =
-          index === propsLastIndex
-            ? value
-            : lastArr || nextIsArray
-              ? []
-              : lastObj
-                ? {}
-                : null;
-        lastObj = lastArr = false;
-        return target[prop];
-      }
-    } else if (target[prop] !== undefined) {
-      if (index === propsLastIndex) {
-        target[prop] = value;
-      }
-      return target[prop];
-    }
-    return nested;
-  }, obj);
+    target = bag(next);
+  }
+  target[isIndex ? Number(props[last]) : props[last]!] = value;
 };
 
 /**

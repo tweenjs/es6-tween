@@ -237,6 +237,11 @@ function Interpolator(
       : Array.isArray(from) && isArray
         ? from.slice()
         : { ...(from as TweenRecord) };
+  if (!isArray && Object.hasOwn(origin as object, '__proto__')) {
+    // `JSON.parse` can create such a key; whoever copies the output with a
+    // plain loop would replace a prototype with it
+    delete (origin as TweenRecord)['__proto__'];
+  }
   if (Array.isArray(from) && isArray) {
     const toList = to as TweenList;
     // `decompose` has nothing to do for two numbers, so they are skipped
