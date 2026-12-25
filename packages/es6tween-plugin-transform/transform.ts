@@ -28,7 +28,10 @@ export interface TransformState {
   /** Object holding the tweened values */
   object: Record<string, TransformValue>;
   /** Target values of the tween */
-  _valuesEnd: { transformOrigin?: TransformOrigin; [property: string]: unknown };
+  _valuesEnd: {
+    transformOrigin?: TransformOrigin | string;
+    [property: string]: unknown;
+  };
   /** The node is an SVG element */
   isSVG: boolean;
   /** 3D transforms are supported and applicable */
@@ -202,6 +205,41 @@ const vp = function (
   return u ? text + u : text;
 };
 
+/** Origin keywords, as the percentages they stand for. */
+const originKeywords: ReadonlyMap<string, string> = new Map([
+  ['left', '0%'],
+  ['top', '0%'],
+  ['center', '50%'],
+  ['right', '100%'],
+  ['bottom', '100%']
+]);
+
+/**
+ * Reads an origin written as text (`'left top'`, `'10px 50%'`) the way CSS
+ * does: `top left` in either order, the centre for a missing part.
+ *
+ * @param origin - Origin as text
+ * @returns Pixels as numbers, percentages as text
+ */
+const parseOrigin = function (origin: string): TransformOrigin {
+  const words = origin.trim().split(/\s+/, 2);
+  let x = (words[0] as string).toLowerCase();
+  let y = words[1] === undefined ? 'center' : words[1].toLowerCase();
+  // `top` and `bottom` name the vertical part wherever they stand
+  if (x === 'top' || x === 'bottom' || y === 'left' || y === 'right') {
+    const first = x;
+    x = y;
+    y = first;
+  }
+  const read = function (word: string): number | string {
+    const part = originKeywords.get(word) ?? word;
+    const pixels = parseFloat(part);
+    // Text that is no length is left to `getBBox`, which takes the centre
+    return part.indexOf('%') > -1 || pixels !== pixels ? part : pixels;
+  };
+  return [read(x), read(y)];
+};
+
 const defOrig: TransformOrigin = ['50%', '50%'];
 const transformProperty = 'transform';
 
@@ -231,16 +269,21 @@ export const transform: TweenPlugin<TransformState> = {
       ('perspective' in node.style || 'webkitPerspective' in node.style);
     this.pxSuffix = isSVG ? 0 : 'px';
     this.degSuffix = isSVG ? 0 : 'deg';
-    const origin = this._valuesEnd.transformOrigin || defOrig;
+    const origin: TransformOrigin | string | number =
+      this._valuesEnd.transformOrigin || defOrig;
     this.cx = 0;
     this.cy = 0;
     if (node instanceof SVGGraphicsElement && isSVG) {
       this._bbox = {};
-      this.bbox = getBBox(node, this._bbox, origin[0], origin[1]);
+      const parts =
+        typeof origin === 'object' ? origin : parseOrigin(String(origin));
+      this.bbox = getBBox(node, this._bbox, parts[0], parts[1]);
       this.cx = this._bbox.x ?? 0;
       this.cy = this._bbox.y ?? 0;
     } else {
-      node.style.transformOrigin = origin.join(' ');
+      // Text is CSS already
+      node.style.transformOrigin =
+        typeof origin === 'object' ? origin.join(' ') : String(origin);
     }
     delete this._valuesEnd.transformOrigin;
 
