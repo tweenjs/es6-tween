@@ -5,6 +5,7 @@
  * The physics easings are loaded from the built package (`bun run build`).
  */
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -290,4 +291,26 @@ await test('Spring converts its strength only while anticipating', { skip }, asy
   assert.equal(easing(0.5), P.spring({ anticipationSize: 300 })(0.5));
   assert.throws(() => easing(0.1), TypeError);
   assert.throws(() => easing(0.1), TypeError);
+});
+
+await test('Gravity ends for every option', { skip }, () => {
+  // A regression never returns, so it runs where a time limit can stop it
+  const code = `const P = await import(${JSON.stringify(dist)});
+    const ends = [
+      { bounciness: -1250 }, { bounciness: -5000 }, { bounciness: -Infinity },
+      { bounciness: 1e-7, elasticity: 1000 },
+      { bounciness: 1e-11, elasticity: 1000, returnsToSelf: true },
+      { bounciness: 1e-13, elasticity: 1e9 }
+    ];
+    for (const options of ends) {
+      for (const make of [P.gravity, P.forceWithGravity]) make(options)(0.5);
+    }
+    const still = P.gravity({ bounciness: -5000 });
+    console.log(still(0), still(1));`;
+  const out = execFileSync(
+    process.execPath,
+    ['--max-old-space-size=200', '--input-type=module', '-e', code],
+    { timeout: 20_000, encoding: 'utf8' }
+  );
+  assert.equal(out.trim(), '0 1');
 });

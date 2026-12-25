@@ -340,7 +340,10 @@ export const gravity: EasingFactory<
   const o = withDefaults(options, gravity.defaults);
   const returnsToSelf = !!o.returnsToSelf;
 
-  const bounciness = Math.min(o.bounciness / 1250, 0.8);
+  // A factor of -1 or less would make the rebounds grow instead of fade, and
+  // the first loop below would never end: there is no rebound then
+  const ratio = Math.min(o.bounciness / 1250, 0.8);
+  const bounciness = ratio <= -0.99999 ? 0 : ratio;
   const elasticity = o.elasticity / 1000;
   const gravityForce = 100;
 
@@ -377,11 +380,14 @@ export const gravity: EasingFactory<
     curves.push(curve);
     while (curve.b < 1 && curve.H > 0.001) {
       const length = curve.b - curve.a;
-      curve = {
-        a: curve.b,
-        b: curve.b + length * bounciness,
-        H: curve.H * elasticity
-      };
+      const b = curve.b + length * bounciness;
+      // A rebound that does not reach further than this one is never looked
+      // up (earlier curves cover it), and with `elasticity >= 1` its height
+      // never drops, so no other condition would end the loop
+      if (!(b > curve.b)) {
+        break;
+      }
+      curve = { a: curve.b, b, H: curve.H * elasticity };
       curves.push(curve);
     }
   }
