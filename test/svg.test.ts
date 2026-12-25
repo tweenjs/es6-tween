@@ -360,35 +360,6 @@ await test('morph reads missing coordinates as zero', { skip }, () => {
   assert.doesNotMatch((round(1) as [string])[0], /NaN/);
 });
 
-await test('plug-ins leave the nodes given to them alone', { skip }, () => {
-  const { Tween, autoPlay, update } = library as Library;
-  autoPlay(false);
-  const path = (d: string, fill: string): Element => {
-    const node = new SVGPathElement('path', { d });
-    node.style.fill = fill;
-    // As in a page, every node leads to its parent and back
-    node.parentNode = new SVGElement('svg');
-    node.parentNode.children = [node];
-    return node;
-  };
-  for (const name of ['morph', 'alongPath', 'motionPath']) {
-    for (const wrap of [(shape: Element) => shape, (shape: Element) => ({ shape })]) {
-      const from = path(square, 'rgb(0,136,255)');
-      const to = path(bigger, '#ff8800');
-      new Tween(path(square, 'red'), { [name]: wrap(from) })
-        .to({ [name]: wrap(to) }, 100)
-        .start(0);
-      // The end node got `rgb(,255,,, ,136,,, ,0,)`, the start node the colour
-      // of each frame; with the parents the first frame threw a RangeError
-      for (const time of [0, 50, 100]) {
-        update(time);
-      }
-      assert.equal(from.style.fill, 'rgb(0,136,255)');
-      assert.equal(to.style.fill, '#ff8800');
-    }
-  }
-});
-
 /**
  * Draws the first and the last frame of a morph.
  *
@@ -425,6 +396,54 @@ const drawnLines = (d: string): Set<string> => {
   return lines;
 };
 
+/**
+ * Length of path data, with curves measured as straight lines.
+ *
+ * @param d - Path data of `M`, `L` and `C`
+ * @returns The length, as a whole number
+ */
+const drawnLength = (d: string): number => {
+  let length = 0;
+  let last = [0, 0];
+  for (const [part] of d.matchAll(/[MLC][^MLC]*/g)) {
+    const point = part.slice(1).split(',').slice(-2).map(Number);
+    if (!part.startsWith('M')) {
+      const [x = 0, y = 0] = point;
+      length += Math.hypot(x - (last[0] ?? 0), y - (last[1] ?? 0));
+    }
+    last = point;
+  }
+  return Math.round(length);
+};
+
+await test('morph draws open outlines that start elsewhere', { skip }, () => {
+  // The end lost the piece where the start began its second sub-path
+  const [first, last] = firstAndLast(
+    'M10,90Q90,90,90,50Q90,10,50,10Q20,10,10,40',
+    new SVGElement('circle', { cx: '50', cy: '50', r: '40' })
+  );
+  assert.equal(drawnLines(last).size, 4);
+  assert.equal(drawnLength(last), drawnLength('M50,10L90,50L50,90L10,50L50,10'));
+  assert.ok(first.startsWith('M10,40') && first.endsWith('10,90'));
+});
+
+await test('morph draws no line between two moves', { skip }, () => {
+  const [first] = firstAndLast(
+    { shape: 'M0,0L10,0L10,10M90,90M50,50L60,50', reverse: true },
+    square
+  );
+  assert.deepEqual(
+    drawnLines(first),
+    new Set(['0,0 10,0', '10,0 10,10', '50,50 60,50'])
+  );
+});
+
+await test('morph keeps lines drawn there and back', { skip }, () => {
+  // With several sub-paths the far end was left out
+  const [, last] = firstAndLast(square, 'M0,0L9,0ZM20,20L30,20L30,30Z');
+  assert.equal(drawnLength(last), 9 + 9 + 10 + 10 + 14);
+});
+
 await test('morph reads groups', { skip }, () => {
   const rect = (x: string, fill: string): Element =>
     new SVGElement('rect', { x, width: '10', height: '10', fill });
@@ -448,6 +467,30 @@ await test('morph reads groups', { skip }, () => {
   assert.deepEqual(frame(1).slice(1), ['style fill=red']);
 });
 
+await test('approximate shows open outlines at both ends', { skip }, () => {
+  const two = 'M0,0L20,0L20,20M40,40L60,40L60,60';
+  const frame = tween(
+    'morph',
+    new SVGPathElement('path'),
+    { shape: two, approximate: true },
+    'M0,0L30,0L30,30ZM50,50L70,50L70,70Z'
+  );
+  assert.deepEqual(frame(0), [`path d=${two}`]);
+  // `flubber` draws closed rings
+  assert.match((frame(0.5) as [string])[0], /Z$/);
+  assert.match((frame(1) as [string])[0], /Z$/);
+});
+
+await test('approximate takes huge outlines with one line', { skip }, () => {
+  // Scaling them down leaves out the move without a line
+  const [first, last] = firstAndLast(
+    { shape: 'M5,5M0,0L1e14,0L1e14,1e14', approximate: true },
+    bigger
+  );
+  assert.equal(drawnLength(first), 2e14);
+  assert.equal(drawnLength(last), 120);
+});
+
 await test('morph reads path data as SVG does', { skip }, () => {
   for (const [d, same] of [
     ['M0 0\n10 0\t10\r\n10', 'M0,0L10,0L10,10'],
@@ -460,6 +503,53 @@ await test('morph reads path data as SVG does', { skip }, () => {
   const polygon = (points: string): Element => new SVGElement('polygon', { points });
   const [first] = firstAndLast(polygon('\n 0,0 10,0 10,10 0,10 \n'), bigger);
   assert.equal(first, square);
+});
+
+await test('morph takes outlines with very many points', { skip }, () => {
+  // 10,000 points used to overflow the stack, 50,000 to take half a minute
+  const count = 50_000;
+  const round = (radius: number, turn: number): string =>
+    'M' +
+    Array.from({ length: count }, (_, i) => {
+      const angle = ((i + turn) / count) * 2 * Math.PI;
+      return `${radius * Math.cos(angle)},${radius * Math.sin(angle)}`;
+    }).join('L') +
+    'Z';
+  const [first] = firstAndLast('M0,0L10,0L10,10Z', round(40, 0));
+  assert.equal(ends(first).length, count + 1);
+  // Both start on the right: the outline is turned back by a quarter
+  const frame = tween('morph', new SVGPathElement('path'), round(50, count / 4), round(40, 0));
+  const [x, y] = (ends((frame(0) as [string])[0].slice(7))[0] as string).split(',').map(Number);
+  assert.ok(Math.abs((x as number) - 50) < 0.01 && Math.abs(y as number) < 0.01);
+});
+
+await test('plug-ins leave the nodes given to them alone', { skip }, () => {
+  const { Tween, autoPlay, update } = library as Library;
+  autoPlay(false);
+  const path = (d: string, fill: string): Element => {
+    const node = new SVGPathElement('path', { d });
+    node.style.fill = fill;
+    // As in a page, every node leads to its parent and back
+    node.parentNode = new SVGElement('svg');
+    node.parentNode.children = [node];
+    return node;
+  };
+  for (const name of ['morph', 'alongPath', 'motionPath']) {
+    for (const wrap of [(shape: Element) => shape, (shape: Element) => ({ shape })]) {
+      const from = path(square, 'rgb(0,136,255)');
+      const to = path(bigger, '#ff8800');
+      new Tween(path(square, 'red'), { [name]: wrap(from) })
+        .to({ [name]: wrap(to) }, 100)
+        .start(0);
+      // The end node got `rgb(,255,,, ,136,,, ,0,)`, the start node the colour
+      // of each frame; with the parents the first frame threw a RangeError
+      for (const time of [0, 50, 100]) {
+        update(time);
+      }
+      assert.equal(from.style.fill, 'rgb(0,136,255)');
+      assert.equal(to.style.fill, '#ff8800');
+    }
+  }
 });
 
 await test('draw writes the dash offset and array', { skip }, () => {

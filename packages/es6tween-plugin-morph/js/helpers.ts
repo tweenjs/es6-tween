@@ -1,15 +1,21 @@
 import { interpolateAll, type Ring } from 'flubber';
-import {
-  add,
-  autoCurvePoint,
-  autoIndex,
-  autoNormalise,
-  autoReverse,
-  cubify,
-  type AutoFixParam
-} from 'points.js';
+import { autoCurvePoint, cubify } from 'points.js';
 import { toPoints, type Point, type ShapeType } from 'svg-points';
+import { addPoints } from './addPoints.ts';
+import interpolatePath from './interpolatePath.ts';
+import {
+  alignOutlines,
+  countSubPaths,
+  isClosed,
+  isOnLine,
+  isStraight,
+  splitSubPaths,
+  toCubic,
+  type AlignOptions
+} from './outlines.ts';
 import { readPath } from './readPath.ts';
+
+export { areaPoints } from './outlines.ts';
 
 /** Presentation values read from a node: numbers where numeric. */
 export type StyleValues = Record<string, string | number>;
@@ -245,56 +251,6 @@ export function nodeFetch(
 }
 
 /**
- * Computes the signed area of a polygon (shoelace formula).
- *
- * @param polygon - Vertices of the polygon
- * @returns The area: its sign tells the winding direction
- * @example
- * ```ts
- * areaPoints([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }]);
- * ```
- */
-export const areaPoints = (polygon: Point[]): number =>
-  polygon.reduce((area, { x, y }, i) => {
-    const { x: x1, y: y1 } = (
-      i === 0 ? polygon[polygon.length - 1] : polygon[i - 1]
-    ) as Point;
-    area += ((x1 + x) * (y1 - y)) / 2;
-    return area;
-  }, 0);
-
-/**
- * Tells whether an outline ends where it starts.
- *
- * @param points - Points of the outline
- * @returns `true` when the first and last points are the same
- */
-const isClosed = (points: Point[]): boolean => {
-  const first = points[0];
-  const last = points[points.length - 1];
-  return !!first && !!last && first.x === last.x && first.y === last.y;
-};
-
-/**
- * Splits an outline into its sub-paths, each starting at a `moveTo` point.
- *
- * @param points - Points of the outline
- * @returns The sub-paths; points before the first `moveTo` form their own
- */
-const splitSubPaths = (points: Point[]): Point[][] => {
-  const subPaths: Point[][] = [];
-  let current: Point[] | undefined;
-  for (const point of points) {
-    if (point.moveTo || !current) {
-      current = [];
-      subPaths.push(current);
-    }
-    current.push(point);
-  }
-  return subPaths;
-};
-
-/**
  * Largest size of an arc that is converted to curves, and the inverse of the
  * smallest one. The conversion multiplies and divides up to twelve such
  * lengths, so within these bounds nothing overflows or becomes `NaN`.
@@ -425,38 +381,21 @@ const toCurves = (points: Point[]): Point[] => {
 };
 
 /**
- * Tells whether a point ends a cubic curve that is a straight line, such as
- * the form `autoFix` gives to a line that faces a curve: both control points
- * lie on the line between its ends.
+ * Tells whether nothing is drawn on the way to a point, and nothing would be
+ * if it was not a `moveTo`: it lies on the point before it.
  *
- * @param previous - Point before it
- * @param point - Point to test
- * @returns `true` when dropping a control point does not change the drawing
+ * @param points - Points of the outline
+ * @param index - Index of the point
+ * @returns `true` when the way to the point has no length
  */
-const isStraightCubic = (
-  previous: Point | undefined,
-  { x, y, curve }: Point
-): boolean => {
-  if (!previous || curve?.type !== 'cubic') {
-    return false;
-  }
-  const dx = x - previous.x;
-  const dy = y - previous.y;
-  const square = dx * dx + dy * dy;
-  // Room for the rounding errors of splitting a curve
-  const tolerance = square * 1e-9;
-  const isBetween = (cx: number, cy: number): boolean => {
-    const along = cx * dx + cy * dy;
-    return (
-      Math.abs(cx * dy - cy * dx) <= tolerance &&
-      along >= -tolerance &&
-      along <= square + tolerance &&
-      (square > 0 || (cx === 0 && cy === 0))
-    );
-  };
+const isStill = (points: Point[], index: number): boolean => {
+  const previous = points[index - 1];
+  const point = points[index] as Point;
   return (
-    isBetween(curve.x1 - previous.x, curve.y1 - previous.y) &&
-    isBetween(curve.x2 - previous.x, curve.y2 - previous.y)
+    !!previous &&
+    point.x === previous.x &&
+    point.y === previous.y &&
+    isStraight(previous, point)
   );
 };
 
@@ -470,17 +409,7 @@ const isStraightCubic = (
  */
 const isRestInvisible = (points: Point[], start: number): boolean => {
   for (let i = start; i < points.length; i++) {
-    const previous = points[i - 1];
-    const point = points[i] as Point;
-    if (point.moveTo) {
-      continue;
-    }
-    if (
-      !previous ||
-      point.x !== previous.x ||
-      point.y !== previous.y ||
-      (point.curve && !isStraightCubic(previous, point))
-    ) {
+    if (!(points[i] as Point).moveTo && !isStill(points, i)) {
       return false;
     }
   }
@@ -490,8 +419,9 @@ const isRestInvisible = (points: Point[], start: number): boolean => {
 /**
  * Tells whether `interpolatePath` can draw both outlines completely. It
  * stops at the end of the start outline, writes nothing for an arc or for a
- * cubic curve that becomes a quadratic one, and keeps only one control point
- * of a cubic curve that faces a quadratic one.
+ * cubic curve that becomes a quadratic one, keeps only one control point of a
+ * cubic curve that faces a quadratic one, and starts a sub-path where the
+ * start outline does, wherever the end outline starts one.
  *
  * @param from - Points of the start shape
  * @param to - Points of the end shape
@@ -504,13 +434,16 @@ export const isDrawable = (from: Point[], to: Point[]): boolean => {
   for (let i = 0; i < from.length; i++) {
     const a = from[i] as Point;
     const b = to[i] as Point;
+    if (!a.moveTo !== !b.moveTo && !(isStill(from, i) && isStill(to, i))) {
+      return false;
+    }
     if (a.moveTo || !a.curve || !b.curve) {
       continue;
     }
     if (
       a.curve.type === 'arc' ||
       (a.curve.type !== b.curve.type &&
-        !(a.curve.type === 'quadratic' && isStraightCubic(to[i - 1], b)))
+        !(a.curve.type === 'quadratic' && isStraight(to[i - 1], b)))
     ) {
       return false;
     }
@@ -525,25 +458,23 @@ export const isDrawable = (from: Point[], to: Point[]): boolean => {
  * curve are written as curves, so the drawn outlines do not change.
  *
  * @param from - Points of the start shape; changed in place
- * @param to - Points of the end shape; changed in place
+ * @param to - Points of the end shape, with as many sub-paths; changed in
+ * place
  * @returns The matching `[from, to]` pair
  */
 const matchOutlines = (from: Point[], to: Point[]): [Point[], Point[]] => {
-  let fromSubPaths = splitSubPaths(cubify(from));
-  let toSubPaths = splitSubPaths(cubify(to));
-  if (fromSubPaths.length !== toSubPaths.length) {
-    fromSubPaths = [fromSubPaths.flat()];
-    toSubPaths = [toSubPaths.flat()];
-  }
+  // Split first: two `moveTo` points at the same place would become one
+  const fromSubPaths = splitSubPaths(from).map(toCubic);
+  const toSubPaths = splitSubPaths(to).map(toCubic);
   const fromResult: Point[] = [];
   const toResult: Point[] = [];
   for (let i = 0; i < fromSubPaths.length; i++) {
     let fromSubPath = fromSubPaths[i] as Point[];
     let toSubPath = toSubPaths[i] as Point[];
     if (fromSubPath.length < toSubPath.length) {
-      fromSubPath = add(fromSubPath, toSubPath.length);
+      fromSubPath = addPoints(fromSubPath, toSubPath.length);
     } else if (toSubPath.length < fromSubPath.length) {
-      toSubPath = add(toSubPath, fromSubPath.length);
+      toSubPath = addPoints(toSubPath, fromSubPath.length);
     }
     autoCurvePoint(fromSubPath, toSubPath);
     autoCurvePoint(toSubPath, fromSubPath);
@@ -560,19 +491,19 @@ const matchOutlines = (from: Point[], to: Point[]): [Point[], Point[]] => {
 
 /**
  * Makes two outlines compatible for point-to-point interpolation, like
- * `autoFix` of `points.js`, for the shapes `autoFix` leaves with outlines
- * of different lengths.
+ * `alignOutlines`, for the shapes that one leaves with outlines a frame
+ * cannot draw.
  *
- * `autoFix` turns each start sub-path to start at the point closest to the
- * start of the end sub-path. Turning an open sub-path (a line, a polyline)
- * adds a point and a closing segment to it, so the start outline gets one
- * point more than the end outline, and a segment the shape does not have.
- * Here open sub-paths are not turned. Converting arcs to curves can also
- * leave one outline longer: the other one is then split to match.
+ * `alignOutlines` turns each start sub-path to start at the point closest to
+ * the start of the end sub-path. Turning an open sub-path (a line, a polyline)
+ * splits it, so the start outline gets one point and one sub-path more than
+ * the end outline. Here open sub-paths are not turned. Converting arcs to
+ * curves can also leave one outline longer: the other one is then split to
+ * match.
  *
  * @param from - Points of the start shape; changed in place
  * @param to - Points of the end shape; changed in place
- * @param param - Options of `autoFix`; `map` and `bboxCenter` are set
+ * @param options - How sub-paths are paired
  * @returns The `[from, to]` pair, with as many points on both sides
  * @example
  * ```ts
@@ -583,37 +514,73 @@ const matchOutlines = (from: Point[], to: Point[]): [Point[], Point[]] => {
 export const fixOutlines = (
   from: Point[],
   to: Point[],
-  param: AutoFixParam
-): [Point[], Point[]] => {
-  param.map = (fromSubPath, toSubPath) => {
-    fromSubPath = autoReverse(fromSubPath, toSubPath);
-    return isClosed(fromSubPath)
-      ? autoIndex(fromSubPath, toSubPath)
-      : fromSubPath;
-  };
-  if (param.bboxCenter === undefined) {
-    param.bboxCenter = true;
-  }
-  const [a, b] = autoNormalise(autoReverse(from, to), to, param);
-  return matchOutlines(a, b);
-};
+  { closerBound }: Pick<AlignOptions, 'closerBound'>
+): [Point[], Point[]] =>
+  matchOutlines(...alignOutlines(from, to, { closerBound, turnOpen: false }));
 
 /**
- * Like {@link fixOutlines}, for outlines that `autoFix` leaves in a form
- * `interpolatePath` cannot draw (see {@link isDrawable}). `autoFix` only
+ * Like {@link fixOutlines}, for outlines that `alignOutlines` leaves in a form
+ * `interpolatePath` cannot draw (see {@link isDrawable}). `alignOutlines` only
  * converts the outline it adds points to; here both are converted to curves
  * before they are compared and aligned.
  *
  * @param from - Points of the start shape; changed in place
  * @param to - Points of the end shape; changed in place
- * @param param - Options of `autoFix`; `map` and `bboxCenter` are set
+ * @param options - How sub-paths are paired
  * @returns The `[from, to]` pair, with as many points on both sides
  */
 export const curveOutlines = (
   from: Point[],
   to: Point[],
-  param: AutoFixParam
-): [Point[], Point[]] => fixOutlines(toCurves(from), toCurves(to), param);
+  options: Pick<AlignOptions, 'closerBound'>
+): [Point[], Point[]] => fixOutlines(toCurves(from), toCurves(to), options);
+
+/**
+ * Tells whether `approximate` changes what a sub-path looks like: it draws a
+ * line from the end to the start, and leaves out the far end of a line that is
+ * drawn there and back.
+ *
+ * @param points - Points of the sub-path
+ * @returns `false` when it is closed, or the closing line lies on its first
+ * or its last line
+ */
+const isChangedByRing = (points: Point[]): boolean => {
+  const count = points.length;
+  if (count < 2) {
+    return false;
+  }
+  for (let i = 2; i < count; i++) {
+    const { x, y, curve } = points[i] as Point;
+    const before = points[i - 2] as Point;
+    if (!curve && x === before.x && y === before.y && !points[i - 1]?.curve) {
+      return true;
+    }
+  }
+  const first = points[0] as Point;
+  const second = points[1] as Point;
+  const last = points[count - 1] as Point;
+  const lastButOne = points[count - 2] as Point;
+  return !(
+    isClosed(points) ||
+    (isStraight(first, second) && isOnLine(last, first, second)) ||
+    (isStraight(lastButOne, last) && isOnLine(first, lastButOne, last))
+  );
+};
+
+/**
+ * Path data of an outline that `approximate` cannot show, because `flubber`
+ * only draws closed rings.
+ *
+ * @param points - Points of the outline
+ * @returns The path data, or `undefined` when the rings look the same
+ */
+export const exactPath = (points: Point[]): string | undefined => {
+  if (!splitSubPaths(points).some(isChangedByRing)) {
+    return undefined;
+  }
+  const curves = toCurves(points);
+  return interpolatePath(curves, curves, 0);
+};
 
 /**
  * Largest size (see {@link MeasuredOutline}) `approximate` handles at full
@@ -713,11 +680,8 @@ const scalePoints = (points: Point[], scale: number): Point[] =>
  * @param outlines - Points of the start and the end shape
  * @returns `true` when neither has a second `moveTo`
  */
-const isSingle = (...outlines: Point[][]): boolean =>
-  outlines.every(
-    (points) =>
-      points.reduce((count, { moveTo }) => (moveTo ? count + 1 : count), 0) === 1
-  );
+export const isSingle = (...outlines: Point[][]): boolean =>
+  outlines.every((points) => countSubPaths(points) === 1);
 
 /** Two outlines ready for `approximate`, from {@link boundOutlines}. */
 export interface BoundOutlines {

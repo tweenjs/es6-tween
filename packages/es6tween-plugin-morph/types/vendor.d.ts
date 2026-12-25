@@ -27,17 +27,6 @@ declare module 'points.js' {
   }
 
   /**
-   * Adds points to a shape, splitting its longest segments, until it has
-   * the required number. Curves are split along the curve, so the drawn
-   * outline does not change. Converts the shape with {@link cubify} first.
-   *
-   * @param shape - Points of the shape; changed in place
-   * @param pointsRequired - Number of points the shape should have
-   * @returns The shape, with at least `pointsRequired` points
-   */
-  export function add(shape: Points, pointsRequired: number): Points;
-
-  /**
    * Converts the quadratic curves and arcs of a shape to cubic curves.
    *
    * @param shape - Points of the shape; changed in place
@@ -54,59 +43,6 @@ declare module 'points.js' {
    * @returns `fromShape`
    */
   export function autoCurvePoint(fromShape: Points, toShape: Points): Points;
-
-  /**
-   * Reverses the direction of a shape when it runs the other way round
-   * than another one.
-   *
-   * @param fromShape - Points of the shape to turn
-   * @param toShape - Points of the shape to match
-   * @returns `fromShape`, or its reversed copy
-   */
-  export function autoReverse(fromShape: Points, toShape: Points): Points;
-
-  /**
-   * Changes the point a shape starts at to the one closest to the start of
-   * another shape, with {@link moveIndex}.
-   *
-   * @param fromShape - Points of the shape to turn
-   * @param toShape - Points of the shape to match
-   * @returns `fromShape`, or its reordered copy
-   */
-  export function autoIndex(fromShape: Points, toShape: Points): Points;
-
-  /**
-   * The part of {@link autoFix} after the first {@link autoReverse}: gives
-   * both shapes as many sub-paths and points, and aligns each pair of
-   * sub-paths with `param.map`.
-   *
-   * @param fromShape - Points of the start shape; changed in place
-   * @param toShape - Points of the end shape; changed in place
-   * @param param - Options
-   * @returns The `[from, to]` pair
-   */
-  export function autoNormalise(
-    fromShape: Points,
-    toShape: Points,
-    param: AutoFixParam
-  ): [Points, Points];
-
-  /**
-   * Changes the point a shape starts at.
-   *
-   * @param shape - Points of the shape
-   * @param offset - Number of points to shift the start by
-   * @returns The reordered points
-   */
-  export function moveIndex(shape: Points, offset: number): Points;
-
-  /**
-   * Reverses the direction of a shape.
-   *
-   * @param shape - Points of the shape
-   * @returns The reversed points
-   */
-  export function reverse(shape: Points): Points;
 
   /**
    * Makes two shapes compatible for point-to-point interpolation: same

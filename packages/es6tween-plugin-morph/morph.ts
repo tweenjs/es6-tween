@@ -10,7 +10,7 @@ import {
   type TweenPlugin
 } from 'es6-tween';
 import { interpolateAll, type Ring } from 'flubber';
-import { autoFix, moveIndex, reverse, type AutoFixParam } from 'points.js';
+import { autoFix } from 'points.js';
 import {
   toPath as toD,
   type Point,
@@ -19,10 +19,12 @@ import {
 import {
   boundOutlines,
   curveOutlines,
+  exactPath,
   fixOutlines,
   interpolateScaled,
   isDrawable,
   isNode,
+  isSingle,
   nodeFetch,
   safePoints,
   type MainAttributes,
@@ -34,6 +36,12 @@ import toPath, {
   interpolateCompiled,
   type CompiledPath
 } from './js/interpolatePath.ts';
+import {
+  alignOutlines,
+  matchDirection,
+  reverseOutline,
+  turnOutline
+} from './js/outlines.ts';
 
 export type {
   AttributeSet,
@@ -99,15 +107,6 @@ const isOptions = (value: MorphValue | undefined): value is MorphOptions =>
   (value as { type?: unknown }).type === undefined;
 
 /**
- * Tells whether `autoFix` returned rings (one per sub-path) or points.
- *
- * @param shape - One side of the pair returned by `autoFix`
- * @returns `true` for rings
- */
-const isRings = (shape: Point[] | Ring[]): shape is Ring[] =>
-  Array.isArray(shape[0]);
-
-/**
  * Reads the points of a shape, with the options that change them applied.
  *
  * @param shape - Shape to read
@@ -117,12 +116,51 @@ const isRings = (shape: Point[] | Ring[]): shape is Ring[] =>
 const readPoints = (shape: ShapeType, options: MorphOptions): Point[] => {
   let points = safePoints(shape);
   if (options.moveIndex) {
-    points = moveIndex(points, options.moveIndex);
+    points = turnOutline(points, options.moveIndex);
   }
   if (options.reverse) {
-    points = reverse(points);
+    points = reverseOutline(points);
   }
   return points;
+};
+
+/**
+ * Prepares a morph through `flubber`.
+ *
+ * `flubber` closes every sub-path. Where that changes a shape, the shape
+ * itself is drawn at the very start or end of the morph.
+ *
+ * @param start - Points of the start shape; changed in place
+ * @param end - Points of the end shape; changed in place
+ * @param closerBound - Pair the sub-paths that are close to each other
+ * @returns Interpolator of the path data, or `undefined` when only one
+ * sub-path is left on both sides once those without a line are dropped
+ */
+const approximate = (
+  start: Point[],
+  end: Point[],
+  closerBound: boolean
+): ((t: number) => string) | undefined => {
+  const first = exactPath(start);
+  const last = exactPath(end);
+  const { from, to, scale } = boundOutlines(matchDirection(start, end), end);
+  if (isSingle(from, to)) {
+    return undefined;
+  }
+  // With `useAsArray`: a ring per sub-path
+  const [a, b] = autoFix(from, to, {
+    closerBound,
+    approximate: true,
+    useAsArray: true
+  }) as [Ring[], Ring[]];
+  const draw =
+    scale < 1
+      ? interpolateScaled(a, b, scale)
+      : interpolateAll(a, b, { single: true });
+  if (first === undefined && last === undefined) {
+    return draw;
+  }
+  return (t) => (t === 0 ? first : t === 1 ? last : undefined) ?? draw(t);
 };
 
 /**
@@ -157,7 +195,6 @@ export const morph: TweenPlugin<MorphState, MorphValue> = {
     const attr1: MainAttributes = {};
     const style2: StyleValues = {};
     const attr2: MainAttributes = {};
-    const fixParam: AutoFixParam = { closerBound: true };
     const startOptions: MorphOptions = isOptions(start) ? start : {};
     const endOptions: MorphOptions = isOptions(end) ? end : {};
     const startShape: ShapeSource =
@@ -169,42 +206,37 @@ export const morph: TweenPlugin<MorphState, MorphValue> = {
     // `svg-points` reads the geometry and ignores the extra `elem`
     const shape1 = nodeFetch(startShape, style1, attr1) as ShapeType;
     const shape2 = nodeFetch(endShape, style2, attr2) as ShapeType;
-    if (startOptions.approximate || endOptions.approximate) {
-      fixParam.approximate = true;
-      fixParam.useAsArray = true;
-      if (
-        startOptions.closerBound === false ||
-        endOptions.closerBound === false
-      ) {
-        fixParam.closerBound = false;
-      }
-    }
-    let from = readPoints(shape1, startOptions);
-    let to = readPoints(shape2, endOptions);
-    let scale = 1;
-    if (fixParam.approximate) {
-      ({ from, to, scale } = boundOutlines(from, to));
-    }
-    let [a, b] = autoFix(from, to, fixParam);
-    // `autoFix` can leave outlines a frame cannot draw: a start outline
-    // longer than the end one (every frame would throw), a shorter one or
-    // curves of different types (parts would be missing). It changed the
-    // points: read them again
-    if (!isRings(a) && !isRings(b) && !isDrawable(a, b)) {
-      const fix = a.length > b.length ? fixOutlines : curveOutlines;
-      [a, b] = fix(
-        readPoints(shape1, startOptions),
-        readPoints(shape2, endOptions),
-        fixParam
+    const from = readPoints(shape1, startOptions);
+    const to = readPoints(shape2, endOptions);
+    let a: Point[] = [];
+    let b: Point[] = [];
+    this.__flubber = undefined;
+    if (
+      (startOptions.approximate || endOptions.approximate) &&
+      // It has no effect on single outlines
+      !isSingle(from, to)
+    ) {
+      this.__flubber = approximate(
+        from,
+        to,
+        startOptions.closerBound !== false && endOptions.closerBound !== false
       );
     }
-    // Rings are only produced for shapes made of several sub-paths
-    this.__flubber =
-      isRings(a) && isRings(b)
-        ? scale < 1
-          ? interpolateScaled(a, b, scale)
-          : interpolateAll(a, b, { single: true })
-        : undefined;
+    if (!this.__flubber) {
+      [a, b] = alignOutlines(from, to, { closerBound: true, turnOpen: true });
+      // That can leave outlines a frame cannot draw: a start outline longer
+      // than the end one (every frame would throw), or a shorter one, curves
+      // of different types or sub-paths that start at different points (parts
+      // would be missing). It changed the points: read them again
+      if (!isDrawable(a, b)) {
+        const fix = a.length > b.length ? fixOutlines : curveOutlines;
+        [a, b] = fix(
+          readPoints(shape1, startOptions),
+          readPoints(shape2, endOptions),
+          { closerBound: true }
+        );
+      }
+    }
     if (node instanceof SVGElement && !(node instanceof SVGPathElement)) {
       const path = document.createElementNS(ns, 'path');
       for (const p in attr1) {
@@ -212,7 +244,7 @@ export const morph: TweenPlugin<MorphState, MorphValue> = {
       }
       path.setAttribute(
         'd',
-        this.__flubber ? this.__flubber(0) : toD(isRings(a) ? [] : a)
+        this.__flubber ? this.__flubber(0) : toD(a)
       );
       if (node.parentNode) {
         node.parentNode.replaceChild(path, node);
@@ -221,8 +253,8 @@ export const morph: TweenPlugin<MorphState, MorphValue> = {
     }
     this.__node = node;
     this.style = Interpolator(style1, style2);
-    this.__fromPoints = isRings(a) ? [] : a;
-    this.__toPoints = isRings(b) ? [] : b;
+    this.__fromPoints = a;
+    this.__toPoints = b;
     this.__plan = compilePath(this.__fromPoints, this.__toPoints);
     return this;
   },
