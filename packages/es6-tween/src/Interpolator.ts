@@ -9,7 +9,7 @@ import {
   type TweenRecord,
   type TweenValue
 } from './constants.ts';
-import { relative } from './tokens.ts';
+import { mergeTokens, relative } from './tokens.ts';
 
 /**
  * Interpolator created by {@link Interpolator}.
@@ -82,59 +82,6 @@ function joinTokens(from: TweenList, to: TweenList, t: number): string {
     result += value;
   }
   return result;
-}
-
-/**
- * Merges every token that does not change into the literal before it, in
- * place and in one pass. It leaves both lists exactly as the former loop
- * did, which called `splice` once per merge and so moved the whole rest of
- * both lists every time (quadratic in the number of tokens):
- *
- * - while `from[i] === to[i]` and `from[i - 1]` is text, the two `from`
- *   tokens become `from[i - 1] + from[i]` and the two `to` tokens become
- *   their sum (two numbers) or their concatenation;
- * - `to` loses one token per merge; its tokens past the end of `from` stay.
- *
- * @param from - Tokens of the start string; updated in place
- * @param to - Tokens of the end string; updated in place
- */
-function mergeTokens(from: TweenList, to: TweenList): void {
-  const fromLength = from.length;
-  const toLength = to.length;
-  // `w` tokens are final; `r` is the next unread token of both lists
-  let w = 1;
-  for (let r = 1; r < fromLength; r++) {
-    const f = from[r];
-    const e = to[r];
-    const prevFrom = from[w - 1];
-    if (f === e && typeof prevFrom === 'string') {
-      const prevTo = to[w - 1];
-      from[w - 1] = prevFrom + f;
-      to[w - 1] =
-        typeof prevTo === 'number' && typeof e === 'number'
-          ? prevTo + e
-          : '' + prevTo + e;
-    } else {
-      if (w !== r) {
-        from[w] = f;
-        if (r < toLength) {
-          to[w] = e;
-        }
-      }
-      w++;
-    }
-  }
-  if (w < fromLength) {
-    const merged = fromLength - w;
-    from.length = w;
-    if (toLength > fromLength) {
-      // The tokens past the end of `from` move down by the merge count
-      for (let j = fromLength; j < toLength; j++) {
-        to[j - merged] = to[j];
-      }
-    }
-    to.length = toLength - merged;
-  }
 }
 
 /**
@@ -317,7 +264,8 @@ function Interpolator(
     to = decomposeString(to);
 
     if (Array.isArray(from) && Array.isArray(to)) {
-      mergeTokens(from, to);
+      // `from` is always made here from a string, `to` when `fresh` is set
+      mergeTokens(from, to, fresh);
       // `to` was made here from a string, so `recompose` would always take
       // its token-joining path: join the tokens directly.
       if (fresh && from.isString && to.isString) {

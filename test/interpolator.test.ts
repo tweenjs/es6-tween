@@ -128,3 +128,43 @@ describe('Interpolator', () => {
     assert.throws(() => Interpolator(a, b), RangeError);
   });
 });
+
+describe('token lists supplied by the caller', () => {
+  /** A list as `utils.decomposeString` returns it. */
+  const list = (...items: Array<string | number>): Array<string | number> =>
+    Object.assign(items, { isString: true });
+
+  test('a plain list is merged in place', () => {
+    const to = list('a', ' ', 5, 'px');
+    const at = Interpolator('a 1px', to as unknown as string);
+    assert.equal(at(0.5), 'a 3px');
+    assert.deepEqual([...to], ['a ', 5, 'px']);
+  });
+
+  test('a sealed list ends in the state splice leaves it in', () => {
+    // As before any performance work: the first merge throws after `splice`
+    // has moved the tail, and no other merge is made
+    const to = Object.seal(list('a', ' ', 5, 'px'));
+    const reference = Object.seal(list('a', ' ', 5, 'px'));
+    let message = '';
+    try {
+      reference.splice(0, 2, 'a ');
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    assert.throws(() => Interpolator('a 1px', to as unknown as string), {
+      name: 'TypeError',
+      message
+    });
+    assert.deepEqual([...to], [...reference]);
+  });
+
+  test('a frozen list throws and stays as it is', () => {
+    const to = Object.freeze(list('a', ' ', 5, 'px'));
+    assert.throws(
+      () => Interpolator('a 1px', to as unknown as string),
+      TypeError
+    );
+    assert.deepEqual([...to], ['a', ' ', 5, 'px']);
+  });
+});

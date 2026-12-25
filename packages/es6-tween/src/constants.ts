@@ -1,4 +1,4 @@
-import { relative } from './tokens.ts';
+import { mergeTokens, relative } from './tokens.ts';
 
 // ---------------------------------------------------------------------------
 // Value model
@@ -550,56 +550,6 @@ export function decomposeString(fromValue: TweenValue): TweenValue {
 }
 
 /**
- * Merges neighbouring tokens that do not change into one literal, in place.
- *
- * Gives the same lists as the `splice` loop in {@link decompose}, which moves
- * both tails for every merged token and so needs quadratic time on long
- * strings. Here every token moves at most once: `last` is the last finished
- * token, and each next token is either joined to it or stored after it.
- *
- * Only for two lists fresh from {@link decomposeString}: those are dense and
- * hold only strings and numbers, so no user code can observe the difference.
- *
- * @param from - Tokens of the start string; updated in place
- * @param to - Tokens of the end string; updated in place
- */
-const mergeUnchangedTokens = (from: TweenList, to: TweenList): void => {
-  const fromLen = from.length;
-  const toLen = to.length;
-  // Tokens past the end of the shorter list have no counterpart to equal
-  const paired = fromLen < toLen ? fromLen : toLen;
-  let last = 0;
-  for (let i = 1; i < paired; i++) {
-    const currFrom = from[i];
-    const currTo = to[i];
-    const prevFrom = from[last];
-    if (currFrom === currTo && typeof prevFrom === 'string') {
-      const prevTo = to[last];
-      from[last] = prevFrom + currFrom;
-      to[last] =
-        typeof prevTo === 'number' && typeof currTo === 'number'
-          ? prevTo + currTo
-          : '' + prevTo + currTo;
-    } else {
-      last++;
-      from[last] = currFrom;
-      to[last] = currTo;
-    }
-  }
-  const removed = paired - last - 1;
-  if (removed > 0) {
-    for (let i = paired; i < fromLen; i++) {
-      from[i - removed] = from[i];
-    }
-    for (let i = paired; i < toLen; i++) {
-      to[i - removed] = to[i];
-    }
-    from.length = fromLen - removed;
-    to.length = toLen - removed;
-  }
-};
-
-/**
  * Prepares `from[prop]` and `to[prop]` for interpolation: strings are split
  * into tokens in place, nested containers are walked recursively.
  *
@@ -664,31 +614,12 @@ export function decompose(
       return;
     }
     if (Array.isArray(fromValue1) && Array.isArray(toValue1)) {
-      if (typeof fromValue === 'string' && typeof toValue === 'string') {
-        mergeUnchangedTokens(fromValue1, toValue1);
+      const fresh = typeof fromValue === 'string' && typeof toValue === 'string';
+      mergeTokens(fromValue1, toValue1, fresh);
+      if (fresh) {
         fromBag[prop] = fromValue1;
         toBag[prop] = toValue1;
         return true;
-      }
-      // Same merge for lists supplied by the user, which may be sparse or
-      // hold any value: `splice` keeps its exact semantics for them
-      let i = 1;
-      while (i < fromValue1.length) {
-        const prevFrom = fromValue1[i - 1];
-        const prevTo = toValue1[i - 1];
-        const currTo = toValue1[i];
-        if (fromValue1[i] === currTo && typeof prevFrom === 'string') {
-          fromValue1.splice(i - 1, 2, prevFrom + fromValue1[i]);
-          toValue1.splice(
-            i - 1,
-            2,
-            typeof prevTo === 'number' && typeof currTo === 'number'
-              ? prevTo + currTo
-              : '' + prevTo + currTo
-          );
-        } else {
-          i++;
-        }
       }
     }
 
