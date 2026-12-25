@@ -143,10 +143,9 @@ await test('transform builds HTML and SVG strings', { skip }, () => {
   ]);
   const node = new StubElement();
   node.style.perspective = '';
-  // No space after `translate3d(…)`: present behaviour
   assert.deepEqual(run(node, { x: 1e300, z: '7', rotate: -0.009 }), [
     '50% 50%',
-    'translate3d(0px,0px,7px)rotate(0deg) '
+    'translate3d(0px,0px,7px) rotate(0deg) '
   ]);
   // A numeric `y` origin is added to the left edge: present behaviour
   assert.deepEqual(

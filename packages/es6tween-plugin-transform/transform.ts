@@ -269,7 +269,7 @@ export const transform: TweenPlugin<TransformState> = {
               vp(vals.y, 0, pxSuffix, td) +
               ',' +
               vp(vals.z, 0, pxSuffix, td) +
-              ')'
+              ') '
             : 'translate(' +
               vp(vals.x, 0, pxSuffix, td) +
               ',' +
