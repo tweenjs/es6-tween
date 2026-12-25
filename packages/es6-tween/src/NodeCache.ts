@@ -1,5 +1,9 @@
 import { remove } from './core.ts';
-import type { TweenContainer, TweenRecord } from './constants.ts';
+import {
+  isUnsafeKey,
+  type TweenContainer,
+  type TweenRecord
+} from './constants.ts';
 import type { TweenNode } from './selector.ts';
 import type { AnyTween } from './Tween.ts';
 
@@ -14,18 +18,6 @@ export interface NodeCacheEntry {
   /** The overlap has been acknowledged by the later tween */
   normalisedProp?: boolean;
 }
-
-/**
- * Tells whether a key leads from an object to its prototype or class, which it
- * shares with other objects. `JSON.parse` creates such keys as ordinary own
- * ones; nothing may be read from or written to a tweened object under them
- * (CWE-1321).
- *
- * @param key - Property name
- * @returns `true` for `__proto__`, `constructor` and `prototype`
- */
-export const isUnsafeKey = (key: string): boolean =>
-  key === '__proto__' || key === 'constructor' || key === 'prototype';
 
 /**
  * Copies values one level deep, without the keys refused by

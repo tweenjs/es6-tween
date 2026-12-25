@@ -12,13 +12,14 @@ import Interpolation, {
   type InterpolationFunction,
   type InterpolationInput
 } from './Interpolation.ts';
-import NodeCache, { cacheEntry, isUnsafeKey, safeCopy } from './NodeCache.ts';
+import NodeCache, { cacheEntry, safeCopy } from './NodeCache.ts';
 import Selector, { type SelectorInput, type TweenNode } from './selector.ts';
 import {
   decompose,
   decomposeString,
   recompose,
   deepCopy,
+  isUnsafeKey,
   SET_NESTED,
   EVENT_UPDATE,
   EVENT_COMPLETE,
