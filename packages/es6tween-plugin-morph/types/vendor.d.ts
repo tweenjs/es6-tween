@@ -148,6 +148,20 @@ declare module 'flubber' {
    * @param fromShapes - Start shapes
    * @param toShapes - End shapes, as many as the start shapes
    * @param options - Options; `single: true` combines every shape
+   * @returns Interpolator of the rings of all shapes
+   */
+  export function interpolateAll(
+    fromShapes: Shape[],
+    toShapes: Shape[],
+    options: InterpolateAllOptions & { single: true; string: false }
+  ): (t: number) => Ring[];
+
+  /**
+   * Interpolates between two lists of shapes, pairwise.
+   *
+   * @param fromShapes - Start shapes
+   * @param toShapes - End shapes, as many as the start shapes
+   * @param options - Options; `single: true` combines every shape
    * @returns Interpolator of the `d` of the combined path
    */
   export function interpolateAll(

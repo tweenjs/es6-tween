@@ -17,8 +17,10 @@ import {
   type ShapeType
 } from 'svg-points';
 import {
+  boundOutlines,
   curveOutlines,
   fixOutlines,
+  interpolateScaled,
   isDrawable,
   nodeFetch,
   safePoints,
@@ -173,11 +175,13 @@ export const morph: TweenPlugin<MorphState, MorphValue> = {
         fixParam.closerBound = false;
       }
     }
-    let [a, b] = autoFix(
-      readPoints(shape1, startOptions),
-      readPoints(shape2, endOptions),
-      fixParam
-    );
+    let from = readPoints(shape1, startOptions);
+    let to = readPoints(shape2, endOptions);
+    let scale = 1;
+    if (fixParam.approximate) {
+      ({ from, to, scale } = boundOutlines(from, to));
+    }
+    let [a, b] = autoFix(from, to, fixParam);
     // `autoFix` can leave outlines a frame cannot draw: a start outline
     // longer than the end one (every frame would throw), a shorter one or
     // curves of different types (parts would be missing). It changed the
@@ -193,7 +197,9 @@ export const morph: TweenPlugin<MorphState, MorphValue> = {
     // Rings are only produced for shapes made of several sub-paths
     this.__flubber =
       isRings(a) && isRings(b)
-        ? interpolateAll(a, b, { single: true })
+        ? scale < 1
+          ? interpolateScaled(a, b, scale)
+          : interpolateAll(a, b, { single: true })
         : undefined;
     if (node instanceof SVGElement && !(node instanceof SVGPathElement)) {
       const path = document.createElementNS(ns, 'path');

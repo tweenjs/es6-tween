@@ -310,6 +310,27 @@ await test('morph draws all of an end shape with more points', { skip }, () => {
   assert.deepEqual(new Set(points), new Set(['50,10', '90,50', '50,90', '10,50']));
 });
 
+await test('morph approximates shapes of any size', { skip }, () => {
+  // `flubber` puts a point on every 10 units: this ran out of memory
+  const shape = (size: string, middle: string): string =>
+    `M0,0L${size},0L${size},${size}L0,0M0,0C0,${middle} ${middle},0 ${size},0L0,0`;
+  const small = shape('100', '50');
+  for (const [size, middle] of [['1e6', '5e5'], ['1e21', '5e20'], ['1e200', '5e199']] as const) {
+    const frame = tween(
+      'morph',
+      new SVGPathElement('path'),
+      { shape: small, approximate: true },
+      shape(size, middle)
+    );
+    const [last] = frame(1) as [string];
+    assert.doesNotMatch(last, /NaN|Infinity|undefined/);
+    const numbers = last.match(/-?[0-9][-+.e0-9]*/g)?.map(Number) ?? [];
+    const reach = numbers.reduce((max, v) => Math.max(max, v), 0);
+    assert.ok(Math.abs(reach / Number(size) - 1) < 1e-9);
+    assert.ok(numbers.length < 100_000);
+  }
+});
+
 await test('draw writes the dash offset and array', { skip }, () => {
   const frame = tween(
     'draw',

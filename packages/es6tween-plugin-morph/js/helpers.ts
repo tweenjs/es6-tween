@@ -1,3 +1,4 @@
+import { interpolateAll, type Ring } from 'flubber';
 import {
   add,
   autoCurvePoint,
@@ -563,3 +564,174 @@ export const curveOutlines = (
   to: Point[],
   param: AutoFixParam
 ): [Point[], Point[]] => fixOutlines(toCurves(from), toCurves(to), param);
+
+/**
+ * Largest size (see {@link MeasuredOutline}) `approximate` handles at full
+ * detail. `flubber` puts a point on every 5 to 10 units of a ring and
+ * compares all of them with each other: this size takes seconds.
+ */
+const APPROXIMATE_LIMIT = 100_000;
+
+/** Size a larger outline is scaled down to: a fraction of a second. */
+const APPROXIMATE_SIZE = 10_000;
+
+/**
+ * Largest distance from the origin `flubber` can split segments at: farther
+ * away the points of a segment are the same number, and it never returns.
+ */
+const APPROXIMATE_REACH = 1e12;
+
+/** An outline measured by {@link measureOutline}. */
+interface MeasuredOutline {
+  /** The outline without unusable points */
+  usable: Point[];
+  /** The same in lines and cubic curves */
+  curves: Point[];
+  /**
+   * Root of the sum of the squared lengths of its closed sub-paths, control
+   * points included: its square grows like the time `flubber` needs
+   */
+  size: number;
+  /** Largest coordinate, without its sign */
+  reach: number;
+}
+
+/**
+ * Converts an outline to curves and measures it. Points without a finite
+ * position are left out, as `autoFix` mostly does too, but only after two
+ * million steps for each curve next to one.
+ *
+ * @param points - Points of the outline
+ * @returns The outline and its measures
+ */
+const measureOutline = (points: Point[]): MeasuredOutline => {
+  const usable = points.filter(
+    ({ x, y, moveTo }) => moveTo || (Number.isFinite(x) && Number.isFinite(y))
+  );
+  const curves = toCurves(usable);
+  let size = 0;
+  let reach = 0;
+  for (const subPath of splitSubPaths(curves)) {
+    let last = subPath[subPath.length - 1] as Point;
+    let length = 0;
+    for (const point of subPath) {
+      const { x, y, curve } = point;
+      if (curve?.type === 'cubic') {
+        const { x1, y1, x2, y2 } = curve;
+        length +=
+          Math.hypot(x1 - last.x, y1 - last.y) +
+          Math.hypot(x2 - x1, y2 - y1) +
+          Math.hypot(x - x2, y - y2);
+      } else {
+        // The first point: from the last one, because rings are closed
+        length += Math.hypot(x - last.x, y - last.y);
+      }
+      reach = Math.max(reach, Math.abs(x), Math.abs(y));
+      last = point;
+    }
+    size = Math.hypot(size, length);
+  }
+  return { usable, curves, size, reach };
+};
+
+/**
+ * Multiplies every coordinate of an outline.
+ *
+ * @param points - Points of the outline, in lines and cubic curves
+ * @param scale - Factor
+ * @returns The scaled copy
+ */
+const scalePoints = (points: Point[], scale: number): Point[] =>
+  points.map((point) => {
+    const scaled: Point = { ...point, x: point.x * scale, y: point.y * scale };
+    if (point.curve?.type === 'cubic') {
+      const { type, x1, y1, x2, y2 } = point.curve;
+      scaled.curve = {
+        type,
+        x1: x1 * scale,
+        y1: y1 * scale,
+        x2: x2 * scale,
+        y2: y2 * scale
+      };
+    }
+    return scaled;
+  });
+
+/**
+ * Tells whether both outlines have only one sub-path.
+ *
+ * @param outlines - Points of the start and the end shape
+ * @returns `true` when neither has a second `moveTo`
+ */
+const isSingle = (...outlines: Point[][]): boolean =>
+  outlines.every(
+    (points) =>
+      points.reduce((count, { moveTo }) => (moveTo ? count + 1 : count), 0) === 1
+  );
+
+/** Two outlines ready for `approximate`, from {@link boundOutlines}. */
+export interface BoundOutlines {
+  /** Points of the start shape */
+  from: Point[];
+  /** Points of the end shape */
+  to: Point[];
+  /** Factor the points were multiplied by; `1` when they are unchanged */
+  scale: number;
+}
+
+/**
+ * Scales outlines down that are too large for `approximate`: the time and
+ * memory it takes grow with the size of the drawing, without a limit. The
+ * result is scaled back by {@link interpolateScaled}. Other outlines are
+ * returned as they are.
+ *
+ * @param from - Points of the start shape
+ * @param to - Points of the end shape
+ * @returns The outlines and the factor they were scaled by
+ */
+export const boundOutlines = (from: Point[], to: Point[]): BoundOutlines => {
+  // `approximate` has no effect on single outlines, nor on groups
+  if (isSingle(from, to) || Array.isArray(from[0]) || Array.isArray(to[0])) {
+    return { from, to, scale: 1 };
+  }
+  const a = measureOutline(from);
+  const b = measureOutline(to);
+  const size = Math.min(Math.max(a.size, b.size), Number.MAX_VALUE);
+  const scale = Math.min(
+    size > APPROXIMATE_LIMIT ? APPROXIMATE_SIZE / size : 1,
+    APPROXIMATE_REACH / Math.max(a.reach, b.reach, APPROXIMATE_REACH)
+  );
+  if (!(scale < 1)) {
+    return { from: a.usable, to: b.usable, scale: 1 };
+  }
+  return isSingle(a.curves, b.curves)
+    ? { from: a.curves, to: b.curves, scale: 1 }
+    : {
+        from: scalePoints(a.curves, scale),
+        to: scalePoints(b.curves, scale),
+        scale
+      };
+};
+
+/**
+ * Interpolates between rings that were scaled by {@link boundOutlines}.
+ *
+ * @param from - Rings of the start shape
+ * @param to - Rings of the end shape
+ * @param scale - Factor the rings were scaled by
+ * @returns Interpolator of the path data, at the original size
+ */
+export const interpolateScaled = (
+  from: Ring[],
+  to: Ring[],
+  scale: number
+): ((t: number) => string) => {
+  const rings = interpolateAll(from, to, { single: true, string: false });
+  return (t) =>
+    rings(t)
+      .map(
+        (ring) =>
+          'M' + ring.map(([x, y]) => x / scale + ',' + y / scale).join('L') + 'Z'
+      )
+      .join(' ');
+};
