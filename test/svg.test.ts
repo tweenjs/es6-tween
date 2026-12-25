@@ -69,6 +69,16 @@ class SVGPathElement extends SVGElement {}
 class SVGCircleElement extends SVGElement {}
 class HTMLElement extends Element {}
 
+/** The part of the library the tests use, loosely typed. */
+interface Library {
+  Plugins: Record<string, Plugin>;
+  Tween: new (node: object, start: object) => {
+    to(end: object, duration: number): { start(time: number): unknown };
+  };
+  autoPlay(state: boolean): void;
+  update(time: number): void;
+}
+
 /** A plug-in, loosely typed: the bundles are plain scripts. */
 interface Plugin {
   init(this: object, start: unknown, end: unknown): unknown;
@@ -78,9 +88,9 @@ interface Plugin {
 /**
  * Loads the bundles in a realm with the stubs as its DOM.
  *
- * @returns The plug-ins they register
+ * @returns The library with its plug-ins
  */
-const load = (): Record<string, Plugin> => {
+const load = (): Library => {
   const element = (tag: string): Element =>
     tag === 'path' ? new SVGPathElement(tag) : new HTMLElement(tag);
   const realm = vm.createContext({
@@ -101,10 +111,11 @@ const load = (): Record<string, Plugin> => {
   for (const file of bundles) {
     vm.runInContext(readFileSync(file, 'utf8'), realm, { filename: file });
   }
-  return vm.runInContext('TWEEN.Plugins', realm) as Record<string, Plugin>;
+  return vm.runInContext('TWEEN', realm) as Library;
 };
 
-const plugins: Record<string, Plugin> = skip ? {} : load();
+const library = skip ? undefined : load();
+const plugins: Record<string, Plugin> = library?.Plugins ?? {};
 
 /**
  * Returns the writes made since the last call.
@@ -347,6 +358,35 @@ await test('morph reads missing coordinates as zero', { skip }, () => {
   const dot = new SVGElement('circle', { r: '10' });
   const round = tween('morph', new SVGPathElement('path'), square, dot);
   assert.doesNotMatch((round(1) as [string])[0], /NaN/);
+});
+
+await test('plug-ins leave the nodes given to them alone', { skip }, () => {
+  const { Tween, autoPlay, update } = library as Library;
+  autoPlay(false);
+  const path = (d: string, fill: string): Element => {
+    const node = new SVGPathElement('path', { d });
+    node.style.fill = fill;
+    // As in a page, every node leads to its parent and back
+    node.parentNode = new SVGElement('svg');
+    node.parentNode.children = [node];
+    return node;
+  };
+  for (const name of ['morph', 'alongPath', 'motionPath']) {
+    for (const wrap of [(shape: Element) => shape, (shape: Element) => ({ shape })]) {
+      const from = path(square, 'rgb(0,136,255)');
+      const to = path(bigger, '#ff8800');
+      new Tween(path(square, 'red'), { [name]: wrap(from) })
+        .to({ [name]: wrap(to) }, 100)
+        .start(0);
+      // The end node got `rgb(,255,,, ,136,,, ,0,)`, the start node the colour
+      // of each frame; with the parents the first frame threw a RangeError
+      for (const time of [0, 50, 100]) {
+        update(time);
+      }
+      assert.equal(from.style.fill, 'rgb(0,136,255)');
+      assert.equal(to.style.fill, '#ff8800');
+    }
+  }
 });
 
 await test('draw writes the dash offset and array', { skip }, () => {

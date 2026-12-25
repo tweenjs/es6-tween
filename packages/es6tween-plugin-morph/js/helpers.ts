@@ -187,7 +187,7 @@ export const getProps = (
  * @param node - Source to test
  * @returns `true` for nodes
  */
-const isNode = (node: ShapeSource | null | undefined): node is Element =>
+export const isNode = (node: ShapeSource | null | undefined): node is Element =>
   typeof node === 'object' &&
   node !== null &&
   (node as Partial<Element>).nodeType !== undefined;

@@ -22,6 +22,7 @@ import {
   fixOutlines,
   interpolateScaled,
   isDrawable,
+  isNode,
   nodeFetch,
   safePoints,
   type MainAttributes,
@@ -162,6 +163,9 @@ export const morph: TweenPlugin<MorphState, MorphValue> = {
     const startShape: ShapeSource =
       startOptions.shape || (start as ShapeSource | undefined) || node;
     const endShape: ShapeSource = endOptions.shape || (end as ShapeSource);
+    // The core would walk through the document from a node, and write into
+    // the nodes: colours as `rgb(,255,,,…`. It looks at this after each `init`
+    morph.skipProcess = isNode(startShape) || isNode(endShape);
     // `svg-points` reads the geometry and ignores the extra `elem`
     const shape1 = nodeFetch(startShape, style1, attr1) as ShapeType;
     const shape2 = nodeFetch(endShape, style2, attr2) as ShapeType;

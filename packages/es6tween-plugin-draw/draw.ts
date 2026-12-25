@@ -494,6 +494,18 @@ const angleOf = (value: PathValue): boolean | undefined =>
     : undefined;
 
 /**
+ * Tells whether the core must leave the values of a tween alone: from a node
+ * it would walk through the whole document, which overflows the stack, and
+ * write into the nodes.
+ *
+ * @param start - Shape or options given in the start values
+ * @param end - Shape or options given in the target values
+ * @returns `true` when one of them has a node
+ */
+const hasNode = (start: PathValue, end: PathValue): boolean =>
+  shapeOf(start) instanceof Element || shapeOf(end) instanceof Element;
+
+/**
  * Moves `elem` to the current point of the motion path.
  *
  * @param state - State of the path plugin
@@ -587,6 +599,8 @@ export const alongPath: TweenPlugin<PathState, PathValue> = {
    * @returns `false` when the tween has no node
    */
   init(start: PathValue, end: PathValue): false | undefined {
+    // The core looks at this after each `init`
+    alongPath.skipProcess = hasNode(start, end);
     if (!this.node) {
       return false;
     }
@@ -639,6 +653,8 @@ export const motionPath: TweenPlugin<PathState, PathValue> = {
    * @returns `false` when the tween has no node
    */
   init(start: PathValue, end: PathValue): false | undefined {
+    // The core looks at this after each `init`
+    motionPath.skipProcess = hasNode(start, end);
     if (!this.node) {
       return false;
     }
