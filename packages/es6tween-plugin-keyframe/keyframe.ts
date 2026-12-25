@@ -39,6 +39,49 @@ export interface KeyframeState {
   keyframeEasings: EasingFunction[];
 }
 
+/** Deepest level of nested objects and arrays that {@link copyValue} copies. */
+const COPY_DEPTH = 8;
+
+/**
+ * Tells whether writing `key` could reach a prototype.
+ *
+ * @param key - Property name taken from user data
+ * @returns `true` for `__proto__`, `constructor` and `prototype`
+ */
+const isUnsafeKey = (key: string): boolean =>
+  key === '__proto__' || key === 'constructor' || key === 'prototype';
+
+/**
+ * Copies plain objects and arrays, because `Interpolator` writes decomposed
+ * values into what it is given. Other values are shared. Keys that could reach
+ * a prototype are dropped.
+ *
+ * @param value - Value of a keyframe
+ * @param depth - Current nesting level
+ * @returns The copy
+ */
+const copyValue = (value: unknown, depth: number): unknown => {
+  if (depth >= COPY_DEPTH || value === null || typeof value !== 'object') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => copyValue(item, depth + 1));
+  }
+  const proto: unknown = Object.getPrototypeOf(value);
+  // Class instances keep their identity; a keyframe itself is always copied
+  if (depth && proto !== Object.prototype && proto !== null) {
+    return value;
+  }
+  const source = value as Record<string, unknown>;
+  const copy: Record<string, unknown> = {};
+  for (const key in source) {
+    if (!isUnsafeKey(key)) {
+      copy[key] = copyValue(source[key], depth + 1);
+    }
+  }
+  return copy;
+};
+
 /**
  * Tweens an object through CSS-like keyframes given under the `keyframe`
  * property.
@@ -77,6 +120,8 @@ export const keyframe: TweenPlugin<KeyframeState, Keyframes> = {
     const keyframeEasings: EasingFunction[] = [];
     const keyframeInterpolators: Array<InterpolatorFunction<KeyframeValues>> =
       [];
+    // Collected apart: the user's object is read, never rewritten
+    const byPosition: Record<number, KeyframeValues> = Object.create(null);
     for (const position in keyFrame) {
       const floatedValue = parseFloat(position);
       const getPosition = isNaN(+position) ? position : +position;
@@ -90,35 +135,30 @@ export const keyframe: TweenPlugin<KeyframeState, Keyframes> = {
               : floatedValue <= 1
                 ? floatedValue
                 : floatedValue / 100;
-      if (newPosition !== getPosition) {
-        // The key was present a moment ago: it comes from the loop itself
-        const value = keyFrame[getPosition] as KeyframeValues;
-        keyFrame[newPosition] = value;
-        delete keyFrame[getPosition];
+      // A converted key wins over a literal key of the same position
+      if (newPosition !== getPosition || !(newPosition in byPosition)) {
+        byPosition[newPosition] = copyValue(
+          keyFrame[position],
+          0
+        ) as KeyframeValues;
       }
     }
-    for (const position in keyFrame) {
+    for (const position in byPosition) {
       keyframePositions.push(+position);
     }
-    for (let i = 1, len = keyframePositions.length; i < len; i++) {
-      const prev = keyframePositions[i - 1] as number;
-      const curr = keyframePositions[i] as number;
-
-      if (curr < prev) {
-        keyframePositions.splice(i - 1, 0, curr);
-        keyframePositions.splice(i + 1, 1);
-      }
-    }
+    keyframePositions.sort((a, b) => a - b);
     for (let i = 0, len = keyframePositions.length; i < len; i++) {
-      // Every position was collected from the keys of `keyFrame`
+      // Every position was collected from the keys of `byPosition`
       keyframeValues.push(
-        keyFrame[keyframePositions[i] as number] as KeyframeValues
+        byPosition[keyframePositions[i] as number] as KeyframeValues
       );
     }
     if (keyframePositions[0] !== 0) {
       const _o: KeyframeValues = {};
       for (const key in keyframeValues[0]) {
-        _o[key] = TweenInstance.object[key];
+        if (!isUnsafeKey(key)) {
+          _o[key] = copyValue(TweenInstance.object[key], 1);
+        }
       }
       keyframePositions.unshift(0);
       keyframeValues.unshift(_o);
@@ -128,11 +168,12 @@ export const keyframe: TweenPlugin<KeyframeState, Keyframes> = {
       if (i) {
         const prev = keyframeValues[i - 1] as KeyframeValues;
         if (val && val.easing) {
-          keyframeEasings.push(val.easing);
+          // Indexed by segment: not every segment has an easing
+          keyframeEasings[i - 1] = val.easing;
           delete val.easing;
         }
         if (Array.isArray(prev.scaleX)) {
-          prev.scaleX = prev.scaleX.pop();
+          prev.scaleX = prev.scaleX[prev.scaleX.length - 1];
         }
         keyframeInterpolators.push(Interpolator(prev, val));
       }
@@ -173,7 +214,9 @@ export const keyframe: TweenPlugin<KeyframeState, Keyframes> = {
       }
       i++;
     }
-    if (shouldStartInterpolation) {
+    // Progress 0 applies the first keyframe, so a reversed tween returns to it
+    // (negative progress keeps holding, as before)
+    if (shouldStartInterpolation || (t === 0 && getEqualElapsed === 0)) {
       const currentPosition = keyframePositions[
         currentIndexOfKeyFrames
       ] as number;
@@ -182,7 +225,7 @@ export const keyframe: TweenPlugin<KeyframeState, Keyframes> = {
       const nextPosition = keyframePositions[
         currentIndexOfKeyFrames + 1
       ] as number;
-      if (t > currentPosition) {
+      if (t >= currentPosition) {
         const calculatedPosition = nextPosition - currentPosition;
         const closerPosition = 1 / calculatedPosition;
         const offset = t - currentPosition;
