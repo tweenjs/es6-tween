@@ -46,3 +46,23 @@ await test('zero-padded numbers that stay keep their spelling', () => {
   // A padded number that changes is a number
   assert.equal(run('t 09', 't 11')[0], 't 10');
 });
+
+await test('NUM_REGEX takes linear time and finds what it found', () => {
+  const old =
+    /\s+|([A-Za-z?().,{}:""[\]#%]+)|([-+]=+)?([-+]+)?(?:\d+\.?\d*|\.?\d+)(?:[eE][-+]=?\d+)?/g;
+  const chars = ['-', '+', '=', '1', '.', 'e', ' ', 'a', '/'];
+  let seed = 1;
+  for (let n = 0; n < 20000; n++) {
+    let text = '';
+    for (let i = n % 14; i > 0; i--) {
+      seed = (seed * 48271) % 2147483647;
+      text += chars[seed % chars.length];
+    }
+    assert.deepEqual(text.match(utils.NUM_REGEX), text.match(old), text);
+  }
+  const started = performance.now();
+  for (const run of ['-', '+', '-=', '=-', '--=']) {
+    run.repeat(100000).match(utils.NUM_REGEX);
+  }
+  assert.ok(performance.now() - started < 1000);
+});

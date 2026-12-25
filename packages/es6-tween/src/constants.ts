@@ -145,9 +145,13 @@ export const STRING_PROP = 'STRING_PROP';
  *
  * Kept for callers that use it. {@link decomposeString} reads numbers the same
  * way, but also keeps the characters this pattern does not match.
+ *
+ * Inside a run of signs a number is only looked for where `=` follows: the
+ * first sign of the run finds every other one, and a search from each sign
+ * takes quadratic time.
  */
 export const NUM_REGEX: RegExp =
-  /\s+|([A-Za-z?().,{}:""[\]#%]+)|([-+]=+)?([-+]+)?(?:\d+\.?\d*|\.?\d+)(?:[eE][-+]=?\d+)?/g;
+  /\s+|([A-Za-z?().,{}:""[\]#%]+)|(?:(?<![-+])|(?=[-+]=))([-+]=+)?([-+]+)?(?:\d+\.?\d*|\.?\d+)(?:[eE][-+]=?\d+)?/g;
 
 /**
  * Plain objects and arrays are both keyed property bags in JavaScript. The
