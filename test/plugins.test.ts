@@ -181,8 +181,6 @@ await test('typer writes markup, number writes text', { skip }, async () => {
       'html=<b>a\ud83d0_',
       'html=<b>a😀</b>'
     ]);
-    typer.init.call(state, '', { char: '*' });
-    assert.throws(() => typer.update.call(state, 0, 0, 0, 0.5), TypeError);
   } finally {
     Math.random = random;
   }

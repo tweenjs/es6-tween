@@ -71,6 +71,17 @@ const options = (value: TyperValue | undefined): TyperOptions | undefined =>
   typeof value === 'object' && value !== null ? value : undefined;
 
 /**
+ * Reads a text given by the user.
+ *
+ * @param value - Value given as a text
+ * @returns The text; `undefined` when the value is not a string or a number
+ */
+const asText = (value: unknown): string | undefined =>
+  typeof value === 'string' || typeof value === 'number'
+    ? String(value)
+    : undefined;
+
+/**
  * Types the text of an element character by character.
  *
  * @example
@@ -91,8 +102,6 @@ export const typer: TweenPlugin<TyperState, TyperValue> = {
   init(s: TyperValue | undefined, e: TyperValue): void {
     const startOptions = options(s);
     const endOptions = options(e);
-    // Legacy behaviour: options without `text` are used as the text itself
-    this.et = ((endOptions && endOptions.text) || e) as string;
     this.typet =
       endOptions && endOptions.char !== undefined
         ? endOptions.char
@@ -106,11 +115,13 @@ export const typer: TweenPlugin<TyperState, TyperValue> = {
           ? endOptions.randomChars
           : true;
     this.st =
-      startOptions && startOptions.text !== undefined
-        ? startOptions.text
+      (startOptions
+        ? asText(startOptions.text)
         : typeof s === 'string'
           ? s
-          : this.node.innerHTML;
+          : undefined) ?? this.node.innerHTML;
+    // Without a target text (`{ char: '*' }`) the element keeps its text
+    this.et = asText(endOptions ? endOptions.text : e) ?? this.st;
   },
   /**
    * Writes the partially typed text.
