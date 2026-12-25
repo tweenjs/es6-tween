@@ -367,6 +367,47 @@ export const tokenize = (str: string): DecomposedString => {
 };
 
 /**
+ * Tells whether a token opens an `rgb()` or `rgba()` colour. Spaces after the
+ * bracket, as in `rgb( 0 , 0 , 0 )`, have been merged into the token.
+ *
+ * @param token - Token of a decomposed string
+ * @returns `true` for `'rgb('` and `'rgba('`, with or without spaces behind
+ */
+const opensColor = (token: TweenValue): boolean => {
+  if (token === 'rgb(' || token === 'rgba(') {
+    return true;
+  }
+  // 114 is `r`: rules out most text before the slower test
+  if (
+    typeof token !== 'string' ||
+    token.length < 5 ||
+    token.charCodeAt(0) !== 114
+  ) {
+    return false;
+  }
+  const text = token.trimEnd();
+  return text === 'rgb(' || text === 'rgba(';
+};
+
+/**
+ * Tells whether the number token at index `i` of a decomposed string is a
+ * colour channel of an `rgb()` or `rgba()` colour, which must stay an integer.
+ *
+ * It never reads before index `0`: a negative index is not an array element
+ * for the engine, it is looked up as a named property along the prototype
+ * chain, which is far slower than an element read.
+ *
+ * @param list - Tokens of a decomposed string, merged by {@link mergeTokens}
+ * @param i - Index of a number token
+ * @returns `true` when the colour opens 1, 3 or 5 tokens before
+ */
+export const isColorChannel = (list: TweenList, i: number): boolean =>
+  i >= 1 &&
+  (opensColor(list[i - 1]) ||
+    (i >= 3 &&
+      (opensColor(list[i - 3]) || (i >= 5 && opensColor(list[i - 5])))));
+
+/**
  * Reads `from[key]` for a loop that enumerates `from`.
  *
  * Written inside the `for...in` loop, V8 compiles the read to one that expects

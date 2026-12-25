@@ -5,6 +5,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import Interpolator from '../packages/es6-tween/src/Interpolator.ts';
+import Tween from '../packages/es6-tween/src/Tween.ts';
 
 /** Untyped view, for inputs the public signature does not allow */
 const loose = Interpolator as unknown as (
@@ -216,4 +217,25 @@ describe('token lists supplied by the caller', () => {
     );
     assert.deepEqual([...to], ['a', ' ', 5, 'px']);
   });
+});
+
+test('colours written with spaces keep whole channels everywhere', () => {
+  for (const [from, to, middle] of [
+    ['rgb( 0 , 0 , 0 )', 'rgb( 5 , 7 , 9 )', 'rgb( 2 , 3 , 4 )'],
+    ['rgba( 0 , 0 , 0 , 0 )', 'rgba( 5 , 7 , 9 , 1 )', 'rgba( 2 , 3 , 4 , 0.5 )'],
+    ['rgb(  0, 0, 0)', 'rgb(5,7,9)', 'rgb(  2, 3, 4)']
+  ] as const) {
+    assert.equal(Interpolator(from, to)(0.5), middle);
+    const object = { color: from as string, nested: { color: from as string } };
+    new Tween(object)
+      .to({ color: to, nested: { color: to } }, 100)
+      .start(0)
+      .update(50);
+    assert.deepEqual(object, { color: middle, nested: { color: middle } });
+  }
+  const list = { color: 'rgb( 0 , 0 , 0 )' };
+  new Tween(list).to({ color: ['rgb( 5 , 7 , 9 )'] }, 100).start(0).update(50);
+  assert.equal(list.color, 'rgb( 2 , 3 , 4 )');
+  // Other functions keep their fractions
+  assert.equal(Interpolator('rotate( 0 )', 'rotate( 5 )')(0.5), 'rotate( 2.5 )');
 });

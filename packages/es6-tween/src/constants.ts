@@ -1,6 +1,7 @@
 import {
   alignTokens,
   copyContainer,
+  isColorChannel,
   isRelativeText,
   joinText,
   mergeTokens,
@@ -640,42 +641,6 @@ export const isRGBColor = (
   ((i >= 1 && v[i - 1] === r) ||
     (i >= 3 && v[i - 3] === r) ||
     (i >= 5 && v[i - 5] === r));
-
-/**
- * Tells whether the number token at index `i` of a decomposed string is a
- * colour channel of an `rgb()` or `rgba()` colour, which must stay an integer.
- *
- * Same answer as `isRGBColor(v, i) || isRGBColor(v, i, RGBA)` for a number
- * token, but it never reads before index `0`: a negative index is not an
- * array element for the engine, it is looked up as a named property along the
- * prototype chain, which is far slower than an element read.
- *
- * @param v - Tokens of a decomposed string
- * @param i - Index of a number token
- * @returns `true` when one of the tokens 1, 3 or 5 places before is `'rgb('`
- * or `'rgba('`
- */
-const isColorChannel = (v: TweenList, i: number): boolean => {
-  if (i < 1) {
-    return false;
-  }
-  let opening = v[i - 1];
-  if (opening === RGB || opening === RGBA) {
-    return true;
-  }
-  if (i < 3) {
-    return false;
-  }
-  opening = v[i - 3];
-  if (opening === RGB || opening === RGBA) {
-    return true;
-  }
-  if (i < 5) {
-    return false;
-  }
-  opening = v[i - 5];
-  return opening === RGB || opening === RGBA;
-};
 
 /**
  * Joins the tokens of two decomposed strings at progress `t`.

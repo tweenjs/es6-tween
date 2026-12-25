@@ -2,8 +2,6 @@ import {
   decompose,
   recompose,
   decomposeString,
-  RGB,
-  RGBA,
   type TweenContainer,
   type TweenList,
   type TweenRecord,
@@ -12,6 +10,7 @@ import {
 import {
   alignTokens,
   copyContainer,
+  isColorChannel,
   isRelativeText,
   mergeTokens,
   readProperty,
@@ -28,27 +27,6 @@ import {
  * calls
  */
 export type InterpolatorFunction<V> = (t: number) => V;
-
-/**
- * Same answer as `isRGBColor(v, i) || isRGBColor(v, i, RGBA)` for a number
- * token, but it only reads indices that exist. `isRGBColor` reads `v[i - 5]`
- * and friends even for the first tokens; an index below `0` is not an
- * element, so the engine leaves its fast element access and does a generic
- * property lookup that walks the prototype chain.
- *
- * @param v - Tokens of a decomposed string
- * @param i - Index of a number token
- * @returns `true` when the token is the red, green or blue channel
- */
-function isColorChannel(v: TweenList, i: number): boolean {
-  for (let back = 1; back <= 5 && back <= i; back += 2) {
-    const token = v[i - back];
-    if (token === RGB || token === RGBA) {
-      return true;
-    }
-  }
-  return false;
-}
 
 /**
  * Joins two decomposed strings at progress `t`: exactly what
