@@ -365,7 +365,7 @@ await test('Render: custom transform order', { skip }, () => {
   );
   // Completed on a copy: the array of the caller, frozen here, stays as it is
   const host = prepare([['x', 1]], { transformOrder: order });
-  assert.equal((host.transformOrder as string[]).length, 16);
+  assert.equal((host.transformOrder as string[]).length, 18);
   assert.equal(order.length, 5);
 });
 
@@ -387,7 +387,7 @@ await test('Render: custom order writes one scale, at its first name', { skip },
 await test('Render: the default order names every axis once', { skip }, () => {
   const order = prepare([['x', 1]]).transformOrder as string[];
   assert.equal(new Set(order).size, order.length);
-  assert.deepEqual(order.slice(4, 8), ['scaleX', 'scaleY', 'scaleZ', 'scale']);
+  assert.deepEqual(order.slice(6, 10), ['scaleX', 'scaleY', 'scaleZ', 'scale']);
 });
 
 await test('Render: a mutated default order is honoured', { skip }, () => {
@@ -395,19 +395,81 @@ await test('Render: a mutated default order is honoured', { skip }, () => {
     ['x', 1],
     ['rotate', 2]
   ]);
-  // The default order is shared by every tween and exposed on them
   const order = host.transformOrder as string[];
-  const saved = order.slice();
   order.reverse();
-  try {
-    writes.length = 0;
-    loaded!.renderer.update.call(host, host.object, 0.5);
-    assert.deepEqual(writes, [
-      'transform=rotate(2deg) translate3d(1px,0px,0px) '
-    ]);
-  } finally {
-    order.splice(0, order.length, ...saved);
+  writes.length = 0;
+  loaded!.renderer.update.call(host, host.object, 0.5);
+  assert.deepEqual(writes, ['transform=rotate(2deg) translate3d(1px,0px,0px) ']);
+});
+
+await test('Render: editing transformOrder changes that tween only', { skip }, () => {
+  const first = prepare([['x', 1]]).transformOrder as string[];
+  first.reverse();
+  const second = prepare([['x', 1]]).transformOrder as string[];
+  assert.notEqual(first, second);
+  assert.equal(second[0], 'transformPerspective');
+});
+
+await test('Render: translate, translate3d and scale3d are written', { skip }, () => {
+  assert.deepEqual(
+    render([
+      ['translate', '1px,2px'],
+      ['translate3d', '1px,2px,3px'],
+      ['scale3d', '1,2,3']
+    ]),
+    [
+      'transform=translate(1px,2px) translate3d(1px,2px,3px) scale3d(1,2,3) '
+    ]
+  );
+  // A number is a whole translate() only: the others would spoil the transform
+  assert.deepEqual(
+    render([
+      ['translate', 5],
+      ['translate3d', 5],
+      ['scale3d', 2],
+      ['rotate', 1]
+    ]),
+    ['transform=translate(5px) rotate(1deg) ']
+  );
+  // SVG has no 3D functions
+  assert.deepEqual(
+    render(
+      [
+        ['translate', 5],
+        ['translate3d', '1px,2px,3px']
+      ],
+      {},
+      new StubSVG()
+    ),
+    ['@transform=translate(10,20) translate(5) translate(-10,-20) ']
+  );
+});
+
+await test('Render: an origin in words or with one part', { skip }, () => {
+  const shift = (transformOrigin: string): unknown =>
+    prepare([['x', 1]], { transformOrigin }).smoothOriginPrepend;
+  const same: [string, string][] = [
+    ['left top', '0% 0%'],
+    ['Top  Left', '0% 0%'],
+    ['right bottom', '100% 100%'],
+    ['bottom', '50% 100%'],
+    ['left', '0% 50%'],
+    ['10px', '10px 50%'],
+    [' 20% center ', '20% 50%']
+  ];
+  for (const [given, meant] of same) {
+    assert.equal(shift(given), shift(meant), given);
   }
+  for (const given of ['inherit', '   ', 'calc(1px + 2px)']) {
+    assert.doesNotMatch(String(shift(given)), /NaN|undefined/, given);
+  }
+});
+
+await test('Render: setOrigin works without a starting origin', { skip }, () => {
+  const started = prepare([['x', 5]], { transformOrigin: '30px 40%' });
+  const changed = prepare([['x', 5]]);
+  loaded!.renderer.setOrigin.call(changed, '30px 40%');
+  assert.equal(changed.smoothOriginPrepend, started.smoothOriginPrepend);
 });
 
 await test('Render: SVG nodes get attributes without units', { skip }, () => {

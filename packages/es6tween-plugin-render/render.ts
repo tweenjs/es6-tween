@@ -404,6 +404,11 @@ const DESC_KIND = 7;
 const DESC_CUSTOM = 32;
 /** Descriptor bit: rounded to an integer. */
 const DESC_INTEGER = 64;
+/**
+ * Descriptor bit: a transform function written from its own value, which the
+ * unrolled default-order path does not know.
+ */
+const DESC_WHOLE = 128;
 /** Rounding factor by factor code (`0`: not rounded). */
 const DESC_FACTORS: readonly number[] = [0, 10, 100, 1000];
 
@@ -419,7 +424,10 @@ const describeKnownProp = function (p: string): number {
   return (
     (factor === undefined ? 0 : DESC_FACTORS.indexOf(factor)) |
     ((kind === undefined ? 0 : kind) << DESC_KIND_SHIFT) |
-    (GlobalRoundProps.includes(p) ? DESC_INTEGER : 0)
+    (GlobalRoundProps.includes(p) ? DESC_INTEGER : 0) |
+    (p === 'translate' || p === 'translate3d' || p === 'scale3d'
+      ? DESC_WHOLE
+      : 0)
   );
 };
 
@@ -445,15 +453,25 @@ const propDescriptor = function (p: string): number {
   return desc !== undefined ? desc : p.startsWith('--') ? DESC_CUSTOM : 0;
 };
 
-const defaultTransformOrder = [
+/**
+ * Makes a default transform order. Each tween gets one of its own, as it is
+ * exposed as `tween.transformOrder`; a literal is much cheaper than `slice()`.
+ *
+ * @returns The names of the transform functions, in the order they are written
+ */
+const newDefaultOrder = function (): string[] {
+  return [
   'transformPerspective',
   'x',
   'y',
   'z',
+  'translate',
+  'translate3d',
   'scaleX',
   'scaleY',
   'scaleZ',
   'scale',
+  'scale3d',
   'rotateX',
   'rotateY',
   'rotateZ',
@@ -462,27 +480,31 @@ const defaultTransformOrder = [
   'skewY',
   'skew'
 ];
+};
 
-/** Pristine copy of `defaultTransformOrder`, to detect mutations of it. */
-const DEFAULT_ORDER_NAMES: readonly string[] = defaultTransformOrder.slice();
+/** The default order, to complete and recognise others with; never written. */
+const defaultTransformOrder: readonly string[] = newDefaultOrder();
 
 /**
- * Tells whether an order is the default order, unmodified (it is shared and
- * exposed as `tween.transformOrder`, so it could have been mutated).
+ * An order shorter than this is completed with the default functions it does
+ * not name; a longer one is taken as the whole list.
+ */
+const COMPLETE_ORDER_BELOW = 15;
+
+/**
+ * Tells whether an order is the default order. Each tween has a copy of its
+ * own, exposed as `tween.transformOrder`, so it may have been edited.
  *
  * @param order - Transform order of the tween
  * @returns `true` when `update()` may use its unrolled default-order path
  */
-const isPristineDefaultOrder = function (order: string[]): boolean {
-  if (order !== defaultTransformOrder) {
-    return false;
-  }
-  const len = DEFAULT_ORDER_NAMES.length;
+const isDefaultOrder = function (order: string[]): boolean {
+  const len = defaultTransformOrder.length;
   if (order.length !== len) {
     return false;
   }
   for (let i = 0; i < len; i++) {
-    if (order[i] !== DEFAULT_ORDER_NAMES[i]) {
+    if (order[i] !== defaultTransformOrder[i]) {
       return false;
     }
   }
@@ -562,6 +584,30 @@ const scalePart = function (
 };
 
 /**
+ * Builds a `translate()`, `translate3d()` or `scale3d()` function from a value
+ * holding all of its arguments.
+ *
+ * @param p - Name of the function
+ * @param value - Its tweened value
+ * @param pxsfx - Unit of lengths, `0` for SVG
+ * @returns The function followed by a space; nothing when it would be invalid
+ * and so make the browser drop the whole transform
+ */
+const wholePart = function (p: string, value: unknown, pxsfx: Suffix): string {
+  // SVG knows neither 3D function
+  if (pxsfx === 0 && p !== 'translate') {
+    return '';
+  }
+  if (typeof value !== 'number') {
+    return p + '(' + String(value) + ') ';
+  }
+  // One number is a whole `translate()` only
+  return p === 'translate'
+    ? 'translate(' + (pxsfx === 0 ? String(value) : value + pxsfx) + ') '
+    : '';
+};
+
+/**
  * Builds a `rotate()` or `rotateZ()` function of a transform.
  *
  * @param p - `"rotate"` or `"rotateZ"`
@@ -604,6 +650,77 @@ const writeOriginStyle = function (
   style[transformOriginProp] = origin;
 };
 
+/** Origin keywords, as the percentages they stand for. */
+const ORIGIN_KEYWORDS: ReadonlyMap<string, string> = new Map([
+  ['left', '0%'],
+  ['top', '0%'],
+  ['center', '50%'],
+  ['right', '100%'],
+  ['bottom', '100%']
+]);
+
+/**
+ * Splits an origin into its horizontal and vertical parts, reading it as CSS
+ * does: keywords, `top left` in either order, and `50%` for a missing part.
+ *
+ * @param origin - Origin as the user gave it
+ * @returns The two parts, keywords replaced by percentages
+ */
+const splitOrigin = function (origin: string): [x: string, y: string] {
+  const words = origin.trim().split(/\s+/, 2);
+  let x = (words[0] as string).toLowerCase();
+  let y = words[1] === undefined ? 'center' : words[1].toLowerCase();
+  // `top` and `bottom` name the vertical part wherever they stand
+  if (x === 'top' || x === 'bottom' || y === 'left' || y === 'right') {
+    const first = x;
+    x = y;
+    y = first;
+  }
+  return [ORIGIN_KEYWORDS.get(x) ?? x, ORIGIN_KEYWORDS.get(y) ?? y];
+};
+
+/** Origin of SVG elements that were given none. */
+const SVG_ORIGIN = '0% 0%';
+
+/**
+ * Builds the resolver of origin parts for a node.
+ *
+ * @param node - Element being rendered
+ * @param isSVGNode - The node is an SVG element
+ * @returns The resolver; `undefined` for nodes without a box of their own
+ */
+const originResolver = function (
+  node: HTMLElement | SVGElement,
+  isSVGNode: boolean
+): OriginResolver | undefined {
+  if (isSVGNode && node instanceof SVGGraphicsElement) {
+    const bbox = node.getBBox();
+    return function (part: string, i: number): number {
+      if (part.indexOf('px') !== -1) {
+        return bbox[i === 0 ? 'x' : 'y'] + parseFloat(part);
+      } else if (part.indexOf('%') !== -1) {
+        return (
+          bbox[i === 0 ? 'x' : 'y'] +
+          bbox[i === 0 ? 'width' : 'height'] * (parseFloat(part) / 100)
+        );
+      }
+      return parseFloat(part);
+    };
+  }
+  if (node instanceof HTMLElement) {
+    return function (part: string, i: number): number {
+      if (part.indexOf('%') !== -1) {
+        return (
+          node[i === 0 ? 'offsetWidth' : 'offsetHeight'] *
+          (parseFloat(part) / 100)
+        );
+      }
+      return parseFloat(part);
+    };
+  }
+  return undefined;
+};
+
 /**
  * Makes `origin` the transform origin of a tween, whatever it was before:
  * starting with an origin and changing to it later give the same frames.
@@ -617,14 +734,17 @@ const applyOrigin = function (
   origin: string,
   resolve: OriginResolver
 ): void {
-  const parts = origin.split(' ').map(resolve);
-  const x = parts[0] as number;
-  const y = parts[1] as number;
+  // Nearly every SVG tween has the default: not worth splitting each time
+  const parts = origin === SVG_ORIGIN ? null : splitOrigin(origin);
+  // A part that is no length (`inherit`, a typo) moves nothing: `NaN` would
+  // make the browser drop the whole transform
+  const x = resolve(parts ? parts[0] : '0%', 0) || 0;
+  const y = resolve(parts ? parts[1] : '0%', 1) || 0;
   const pxsfx = state.pxsfx;
   state.originTweenX = x;
   state.originTweenY = y;
   if (state.isSVGNode) {
-    state.transformOrigin = parts;
+    state.transformOrigin = [x, y];
     state.smoothOriginPrepend = 'translate(' + x + ',' + y + ') ';
     state.smoothOriginAppend = 'translate(' + -x + ',' + -y + ') ';
     return;
@@ -687,7 +807,7 @@ const CSSPlugin: CSSRenderer = {
     const options: RenderOptions = End;
 
     this._style = node.style;
-    let transformOrder = options.transformOrder || defaultTransformOrder;
+    const givenOrder = options.transformOrder;
     const clearProps = options.clearProps;
     this.roundProps = options.roundProps;
     const originOption = options.transformOrigin;
@@ -695,14 +815,20 @@ const CSSPlugin: CSSRenderer = {
     const is3DNode = IS3D && !isSVGNode;
     const obj = Tween.object;
 
-    if (transformOrder.length < defaultTransformOrder.length) {
-      // On a copy: the array belongs to the caller
-      transformOrder = defaultTransformOrder.reduce(function (p, c) {
+    // Always a list of this tween's own: it is exposed, and the given array
+    // belongs to the caller
+    let transformOrder: string[];
+    if (!givenOrder) {
+      transformOrder = newDefaultOrder();
+    } else if (givenOrder.length < COMPLETE_ORDER_BELOW) {
+      transformOrder = defaultTransformOrder.reduce<string[]>(function (p, c) {
         if (p.indexOf(c) === -1) {
           p.push(c);
         }
         return p;
-      }, transformOrder.slice());
+      }, givenOrder.slice());
+    } else {
+      transformOrder = givenOrder;
     }
     this.transformOrder = transformOrder;
 
@@ -712,32 +838,9 @@ const CSSPlugin: CSSRenderer = {
     const pxsfx: Suffix = isSVGNode ? 0 : 'px';
     const degsfx: Suffix = isSVGNode ? 0 : 'deg';
 
-    const origin = !originOption && isSVGNode ? '0% 0%' : originOption;
+    const origin = !originOption && isSVGNode ? SVG_ORIGIN : originOption;
     if (origin) {
-      if (isSVGNode && node instanceof SVGGraphicsElement) {
-        const bbox = node.getBBox();
-        transformOriginFunc = function (part: string, i: number): number {
-          if (part.indexOf('px') !== -1) {
-            return bbox[i === 0 ? 'x' : 'y'] + parseFloat(part);
-          } else if (part.indexOf('%') !== -1) {
-            return (
-              bbox[i === 0 ? 'x' : 'y'] +
-              bbox[i === 0 ? 'width' : 'height'] * (parseFloat(part) / 100)
-            );
-          }
-          return parseFloat(part);
-        };
-      } else if (node instanceof HTMLElement) {
-        transformOriginFunc = function (part: string, i: number): number {
-          if (part.indexOf('%') !== -1) {
-            return (
-              node[i === 0 ? 'offsetWidth' : 'offsetHeight'] *
-              (parseFloat(part) / 100)
-            );
-          }
-          return parseFloat(part);
-        };
-      }
+      transformOriginFunc = originResolver(node, isSVGNode);
       this.transformOrigin = origin;
       this.transformOriginFunc = transformOriginFunc;
     }
@@ -798,9 +901,18 @@ const CSSPlugin: CSSRenderer = {
     return this;
   },
   setOrigin(origin: string): PluginTween<RenderState> {
-    const transformOriginFunc = this.transformOriginFunc;
+    let transformOriginFunc = this.transformOriginFunc;
     if (!transformOriginFunc) {
-      return this;
+      // A tween started without an origin has no resolver yet. One that has
+      // not started does not know its node's units
+      if (this.pxsfx === undefined) {
+        return this;
+      }
+      transformOriginFunc = originResolver(this.node, this.isSVGNode);
+      if (!transformOriginFunc) {
+        return this;
+      }
+      this.transformOriginFunc = transformOriginFunc;
     }
     applyOrigin(this, origin, transformOriginFunc);
     return this;
@@ -841,6 +953,7 @@ const CSSPlugin: CSSRenderer = {
     let cssFilter = '';
     let translateSet = false;
     let scaleSet = false;
+    let hasWhole = false;
 
     for (const p in style) {
       let value: unknown = style[p];
@@ -866,6 +979,9 @@ const CSSPlugin: CSSRenderer = {
       }
       const kind = (desc >> DESC_KIND_SHIFT) & DESC_KIND;
       if (kind === KIND_SKIP) {
+        if ((desc & DESC_WHOLE) !== 0) {
+          hasWhole = true;
+        }
         continue;
       } else if (kind === KIND_FILTER) {
         cssFilter += p + '(' + String(value) + ') ';
@@ -882,7 +998,7 @@ const CSSPlugin: CSSRenderer = {
       }
     }
 
-    if (isPristineDefaultOrder(transformOrder)) {
+    if (!hasWhole && isDefaultOrder(transformOrder)) {
       // Writes what the generic loop below writes for the default order, but
       // with named loads (cheaper than keyed loads of mostly-missing names).
       const { transformPerspective, x, y, z } = style;
@@ -957,6 +1073,8 @@ const CSSPlugin: CSSRenderer = {
             }
           } else if (p === 'transformPerspective' || p === 'perspective') {
             transform += perspectivePart(style[p], pxsfx);
+          } else if (p === 'translate' || p === 'translate3d' || p === 'scale3d') {
+            transform += wholePart(p, style[p], pxsfx);
           } else if (p === 'rotate' || p === 'rotateZ') {
             transform += rotatePart(p, style[p], degsfx);
           } else {
