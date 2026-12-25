@@ -1,3 +1,5 @@
+import { relative } from './tokens.ts';
+
 // ---------------------------------------------------------------------------
 // Value model
 //
@@ -136,32 +138,6 @@ export const NUM_REGEX: RegExp =
  */
 const bag = (container: TweenContainer): TweenRecord =>
   container as TweenRecord;
-
-/**
- * Parses a relative number as written by the user.
- *
- * Runs on every frame of a relative tween. For the usual form, a `+` or `-`
- * sign, `=`, then a digit or `.`, it parses the text after `=` directly and
- * applies the sign by negation, which is exact, instead of building the
- * string `sign + rest` first: one string allocation less per call. Every
- * other form takes the original path, so results are identical.
- *
- * @param value - Relative value such as `"+=10"` or `"-=2.5"`
- * @returns The signed amount, e.g. `10` or `-2.5`
- */
-const relative = (value: string): number => {
-  const first = value.charCodeAt(2);
-  if ((first >= 48 && first <= 57) || first === 46) {
-    const sign = value.charCodeAt(0);
-    if (sign === 43) {
-      return parseFloat(value.slice(2));
-    }
-    if (sign === 45) {
-      return -parseFloat(value.slice(2));
-    }
-  }
-  return parseFloat(value[0] + value.substr(2));
-};
 
 /**
  * Tells whether a value is a decomposed string.

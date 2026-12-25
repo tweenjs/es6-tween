@@ -4,7 +4,12 @@
  */
 import assert from 'node:assert/strict';
 import { afterEach, describe, test } from 'node:test';
-import { Tween, removeAll } from '../packages/es6-tween/src/index.ts';
+import {
+  Interpolator,
+  Tween,
+  removeAll
+} from '../packages/es6-tween/src/index.ts';
+import { relative } from '../packages/es6-tween/src/tokens.ts';
 
 afterEach(() => removeAll());
 
@@ -98,5 +103,56 @@ describe('emit', () => {
     tween.off('ev', () => {}).once('once', () => calls.push(-1));
     tween.emit('once').emit('once');
     assert.equal(calls.filter((n) => n === -1).length, 1);
+  });
+});
+
+describe('relative end values', () => {
+  /** What the library computed before `relative` parsed the digits itself. */
+  const reference = (value: string): number =>
+    parseFloat(value[0] + value.substr(2));
+
+  test('equal parseFloat bit for bit', () => {
+    const odd = [
+      '', '+', '-', '+=', '-=', '+=.5', '-=.5', '+=1.', '-=1.', '+=.', '-=.',
+      '-=0', '+=0', '-=0.0', '-=.0', '-=0px', '-=0e5', '+=10px', '+=10em',
+      '+=1e', '+=1e3', '+=1E-3', '+=1e+2', '+=1e+', '+=1e400', '+=5e-324',
+      '+=Infinity', '-=Infinity', '+=NaN', '+= 5', '+=+5', '-=-2', '+=0x10',
+      '+=1..5', '+=1.5.5', '100px', '5=3', '1e5', '*=3', 'x', '+\ud8005',
+      '+=999999999999999', '+=1000000000000000', '+=9007199254740993',
+      '+=0.30000000000000004', '+=123456789.123456789',
+      '+=.000000000000001', '+=.0000000000000001', `+=${'0'.repeat(400)}1`
+    ];
+    for (const value of odd) {
+      assert.ok(
+        Object.is(relative(value), reference(value)),
+        `${JSON.stringify(value)}: ${relative(value)}`
+      );
+    }
+    for (let i = 0; i < 20000; i++) {
+      const value = `${i % 2 ? '+=' : '-='}${(i * 7919) / 10 ** (i % 13)}`;
+      assert.ok(Object.is(relative(value), reference(value)), value);
+    }
+  });
+
+  test('move a number, and again on every repeat', () => {
+    const object: { x: number | string; y: number | string } = { x: 1, y: 0 };
+    const tween = new Tween(object)
+      .to({ x: '+=10', y: '-=2.5' }, 100)
+      .repeat(1)
+      .start(0);
+    tween.update(50);
+    assert.deepEqual(object, { x: 6, y: -1.25 });
+    tween.update(100);
+    assert.deepEqual(object, { x: 11, y: -2.5 });
+    tween.update(150);
+    assert.deepEqual(object, { x: 16, y: -3.75 });
+  });
+
+  test('work inside strings', () => {
+    const at = Interpolator('left 10px 4em', 'left +=20px -=1.5em');
+    assert.equal(at(0.5), 'left 20px 3.25em');
+    const object = { a: 'left 10px 4em' };
+    new Tween(object).to({ a: 'left +=20px -=1.5em' }, 100).start(0).update(50);
+    assert.equal(object.a, 'left 20px 3.25em');
   });
 });

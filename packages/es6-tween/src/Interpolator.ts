@@ -9,6 +9,7 @@ import {
   type TweenRecord,
   type TweenValue
 } from './constants.ts';
+import { relative } from './tokens.ts';
 
 /**
  * Interpolator created by {@link Interpolator}.
@@ -63,7 +64,7 @@ function joinTokens(from: TweenList, to: TweenList, t: number): string {
     const e = to[i];
     let value: number;
     if (typeof e === 'string' && e[1] === '=') {
-      const amount = parseFloat(e[0] + e.substr(2));
+      const amount = relative(e);
       value = f + amount * t;
       if (isColorChannel(from, i)) {
         value |= 0;

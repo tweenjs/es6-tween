@@ -36,6 +36,7 @@ import {
   type TweenRecord,
   type TweenValue
 } from './constants.ts';
+import { relative } from './tokens.ts';
 
 /** Event name → listener argument tuple. */
 export interface EventMap {
@@ -179,15 +180,6 @@ const bag = (container: TweenContainer): TweenRecord =>
   container as TweenRecord;
 
 /**
- * Parses a relative number as written by the user.
- *
- * @param value - Relative value such as `"+=10"` or `"-=2.5"`
- * @returns The signed amount, e.g. `10` or `-2.5`
- */
-const parseRelative = (value: string): number =>
-  parseFloat(value[0] + value.substr(2));
-
-/**
  * Reads one argument of an array-valued option, as the former destructuring
  * `[arg1 = null, ...] = option` did: missing or `undefined` entries become
  * `null`. Indexed reads replace the array iterator protocol, so no iterator
@@ -200,44 +192,6 @@ const parseRelative = (value: string): number =>
 const optionArg = (list: unknown[], index: number): unknown => {
   const value = index < list.length ? list[index] : undefined;
   return value === undefined ? null : value;
-};
-
-/** The functions `parseRelative` calls, as they were at load. */
-const nativeParseFloat = parseFloat;
-const nativeSubstr = String.prototype.substr;
-
-/** Most relative strings seen, and their parsed amounts (NaN included). */
-const relativeAmounts: Map<string, number> = new Map();
-
-/** The cache is emptied when it reaches this many entries. */
-const RELATIVE_CACHE_LIMIT = 256;
-
-/**
- * Parses a relative number, like {@link parseRelative}, but remembers the
- * result: `update` asks for the same string on every frame, and parsing it
- * again means building a new string and running `parseFloat` each time. When
- * `parseFloat` or `String.prototype.substr` has been replaced, the string is
- * parsed every time, so the replacement is called as often as before.
- *
- * @param value - Relative value such as `"+=10"` or `"-=2.5"`
- * @returns The signed amount, e.g. `10` or `-2.5`
- */
-const relative = (value: string): number => {
-  if (
-    parseFloat !== nativeParseFloat ||
-    String.prototype.substr !== nativeSubstr
-  ) {
-    return parseRelative(value);
-  }
-  let amount = relativeAmounts.get(value);
-  if (amount === undefined) {
-    amount = parseRelative(value);
-    if (relativeAmounts.size >= RELATIVE_CACHE_LIMIT) {
-      relativeAmounts.clear();
-    }
-    relativeAmounts.set(value, amount);
-  }
-  return amount;
 };
 
 /** A node that is certainly a node: it carries a `nodeType`. */
