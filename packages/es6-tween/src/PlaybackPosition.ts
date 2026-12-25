@@ -178,10 +178,18 @@ export default class PlaybackPosition {
   setLabel(name: string, offset?: LabelOffset): this {
     const i = this.labels.indexOf(name);
     if (i !== -1) {
-      // A known label resolves to a numeric offset as is; writing the slot
-      // replaces it like `splice(i, 1, value)` without the removed-items list
-      this.offsets[i] =
+      // A known label resolves to a numeric offset as is
+      const value =
         typeof offset === 'number' ? offset : this.parseLabel(name, offset);
+      const { offsets } = this;
+      // Like `splice(i, 1, value)` without the removed-items list: `offsets`
+      // is public, so it may be shorter than `labels`, and then the value goes
+      // to its end instead of leaving a hole
+      if (i < offsets.length) {
+        offsets[i] = value;
+      } else {
+        offsets.push(value);
+      }
     }
     return this;
   }
