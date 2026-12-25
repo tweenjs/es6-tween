@@ -12,6 +12,7 @@
       "types": "./dist/createui.d.ts",
       "default": "./dist/createui.js"
     },
+    "./createui.css": "./createui.css",
     "./package.json": "./package.json"
   },
   "cdn": "createui.min.js",

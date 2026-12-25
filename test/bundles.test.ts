@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { test } from 'node:test';
 import vm from 'node:vm';
@@ -137,6 +138,13 @@ await test('Examples load no script from another server', () => {
       file
     );
   }
+});
+
+await test('The style sheet of the UI tool is exported', () => {
+  const require = createRequire(
+    path.join(packages, 'es6tween-tool-createui/package.json')
+  );
+  assert.ok(existsSync(require.resolve('es6tween-tool-createui/createui.css')));
 });
 
 await test('ES modules of the core load in Node.js', { skip }, async () => {
