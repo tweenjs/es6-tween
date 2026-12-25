@@ -277,7 +277,9 @@ export const spring: EasingFactory<SpringOptions, Required<SpringOptions>> =
     return (t: number): number => {
       const frictionT = t / oneMinusS - sShift;
 
-      if (t < s) {
+      // Without anticipation there is no such phase (its line would divide by
+      // zero): progress before the start stays on the normal curve
+      if (t < s && s !== 0) {
         const { a, b } = keptPhase ?? anticipationPhase(A1, sShift, oneMinusS, frequency, s);
         const At = A1(frictionT);
         return 1 - At * Math.cos(frequency * (t - s) * a + b);

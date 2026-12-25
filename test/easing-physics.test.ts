@@ -115,7 +115,7 @@ await test('Physics easings keep their values', { skip }, async () => {
   const spring = P.spring();
   check(
     spring,
-    [NaN, 0, 0.9559765184157782, 1.2447125642905208, 1.0487912556594505, 0.9725960719546233, 1.0398478109106686, 0.9960439627511822, 0.9978491750720184, 1, 1.0024729152095333],
+    [3.5794969173947733, 0, 0.9559765184157782, 1.2447125642905208, 1.0487912556594505, 0.9725960719546233, 1.0398478109106686, 0.9960439627511822, 0.9978491750720184, 1, 1.0024729152095333],
     'spring()'
   );
   assert.equal(!!spring.returnsToSelf, false, 'spring()');
@@ -129,7 +129,7 @@ await test('Physics easings keep their values', { skip }, async () => {
   const springFrequencyFriction = P.spring({ frequency: 500, friction: 350 });
   check(
     springFrequencyFriction,
-    [NaN, 0, 1.3181210352023853, 0.9030783415809558, 0.9791604011682453, 0.9916591509309646, 1.0022414663168169, 0.9994622499292246, 1.0000553249820052, 1, 1.0000089110263457],
+    [-8.662112252723816, 0, 1.3181210352023853, 0.9030783415809558, 0.9791604011682453, 0.9916591509309646, 1.0022414663168169, 0.9994622499292246, 1.0000553249820052, 1, 1.0000089110263457],
     'spring(frequency, friction)'
   );
   assert.equal(!!springFrequencyFriction.returnsToSelf, false, 'spring(frequency, friction)');
@@ -234,8 +234,8 @@ await test('Physics easings keep their values', { skip }, async () => {
 
 await test('Physics oddities stay as they are', { skip }, async () => {
   const P = await load();
-  // Without anticipation, progress before the start gives NaN
-  assert.ok(Number.isNaN(P.spring()(-0.1)));
+  // Without anticipation, progress before the start follows the same curve
+  assert.equal(P.spring()(-0.1), 1 - Math.pow(40, 0.1) * 1.1 * Math.cos(-1.5));
   const back = P.bezier({
     points: [
       { x: 0, y: 0, cp: [{ x: 0.3, y: 1 }] },
