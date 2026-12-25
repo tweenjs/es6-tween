@@ -200,18 +200,18 @@ await test('keyframe applies the segment of the progress', { skip }, () => {
     '100%': { x: 200 }
   };
   keyframe.init.call(state, undefined, frames);
-  // The user's object is rewritten
-  assert.deepEqual(frames, { '0.5': { x: 100 }, '1': { x: 200 } });
+  // The user's object is left alone
+  assert.deepEqual(Object.keys(frames), ['500ms', '100%']);
   const at = (t: number): unknown => {
     keyframe.update.call(state, 0, 0, 0, t);
     return object.x;
   };
   assert.deepEqual([at(0.25), at(0.75), at(1)], [25, 150, 200]);
-  // Progress 0 writes nothing
-  assert.equal(at(0), 200);
+  // Progress 0 returns to the first keyframe
+  assert.equal(at(0), 0);
 });
 
-await test('event listeners stay attached', { skip }, () => {
+await test('event attaches one listener per event', { skip }, () => {
   const node = new StubElement();
   const seen: unknown[] = [];
   const tween = {
@@ -221,18 +221,19 @@ await test('event listeners stay attached', { skip }, () => {
     _duration: 10,
     _delayTime: 0,
     _repeat: 0,
-    _easingFunction: (k: number) => k
+    _easingFunction: (k: number) => k,
+    emit: () => undefined,
+    stop: () => undefined,
+    reassignValues: () => undefined
   };
   const actions = {
     click: { action: (e: { type: string }) => seen.push(e.type) }
   };
   assert.equal(event.init.call({ ...tween, node: null }, {}, {}), undefined);
   assert.equal(event.init.call(tween, undefined, actions), false);
-  assert.equal(event.init.call(tween, undefined, actions), false);
-  // Nothing removes them, and every `init` adds more
   assert.deepEqual(
     node.listeners.map(([type]) => type),
-    ['click', 'click']
+    ['click']
   );
   assert.deepEqual(seen, []);
 });
@@ -245,20 +246,19 @@ await test('scroll writes the scroll position', { skip }, () => {
   assert.equal(node.scrollTop, 70);
   scroll.init.call(state, 0, '#top', 'scrollLeft');
   scroll.update.call(state, 0, 0, 0, 1, 1, 'scrollLeft');
-  assert.equal(node.scrollLeft, 5);
+  // Both rectangles are the same, so the node stays where it is
+  assert.equal(node.scrollLeft, 3);
 });
 
-await test('scrollfast translates by the node offsets', { skip }, () => {
+await test('scrollfast translates by the tweened values', { skip }, () => {
   const node = Object.assign(new StubElement(), { scrollY: 30 });
-  const state = { node, efv: 0 };
+  const state = { node };
   scrollFast.init.call(state, 0, 100, 'scrollY');
-  scrollFast.update.call(state);
-  // The tweened values are not used
-  assert.equal(state.efv, -92);
-  assert.equal(node.style.transform, 'translate3d(0px,-30px,0px)');
+  scrollFast.update.call(state, 0, 0, 0, 0.5, 0.5, 'scrollY');
+  assert.equal(node.style.transform, 'translate3d(0px,-50px,0px)');
 });
 
-await test('three writes vectors but not numeric rotation', { skip }, () => {
+await test('three writes vectors and numeric rotation', { skip }, () => {
   const mesh = { position: { x: 0, y: 0 }, rotation: 0 };
   const state = { node: mesh, object: {}, _valuesEnd: {} };
   three.init.call(
@@ -268,5 +268,5 @@ await test('three writes vectors but not numeric rotation', { skip }, () => {
     'pixi'
   );
   three.update.call(state, {}, undefined, {}, 0.5);
-  assert.deepEqual(mesh, { position: { x: 50, y: 25 }, rotation: 0 });
+  assert.deepEqual(mesh, { position: { x: 50, y: 25 }, rotation: 1 });
 });
