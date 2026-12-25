@@ -503,6 +503,38 @@ const isInstance = (value: TweenContainer): boolean => {
   return proto !== Object.prototype && proto !== null;
 };
 
+/**
+ * Copies one level of a container. A key named `__proto__` is left out.
+ *
+ * @typeParam C - Type of the container
+ * @param source - Object or array to copy
+ * @returns The copy; inherited values become its own
+ */
+export const shallowCopy = <C extends TweenContainer>(source: C): C => {
+  if (Array.isArray(source)) {
+    return source.slice() as unknown as C;
+  }
+  const from: TweenRecord = source as TweenRecord;
+  if (Object.getPrototypeOf(from) === Object.prototype) {
+    // The usual case, and faster than the loop below. Spread copies an own
+    // `__proto__` as a key, it does not run the setter
+    const plain: TweenRecord = { ...from };
+    for (const key in plain) {
+      if (key === '__proto__') {
+        delete plain[key];
+      }
+    }
+    return plain as C;
+  }
+  const copy: TweenRecord = {};
+  for (const key in from) {
+    if (key !== '__proto__') {
+      copy[key] = readProperty(from, key);
+    }
+  }
+  return copy as C;
+};
+
 /** Copies of {@link copyContainer} by the container they were made from. */
 type Copies = Map<TweenContainer, TweenContainer>;
 
@@ -610,6 +642,15 @@ export const copyContainer = (
   }
   return record;
 };
+
+/**
+ * Copies a value with everything in it; DOM nodes are returned as they are.
+ *
+ * @param value - Object, array or node
+ * @returns The copy
+ */
+export const copyValue = (value: TweenContainer): TweenContainer =>
+  isNode(value) ? value : copyContainer(value, undefined, false);
 
 /**
  * Tells whether {@link mergeInOnePass} leaves a list exactly as the `splice`

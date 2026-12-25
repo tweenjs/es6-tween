@@ -3,18 +3,19 @@ import {
   recompose,
   decomposeString,
   type TweenContainer,
+  type TweenKey,
   type TweenList,
   type TweenRecord,
   type TweenValue
 } from './constants.ts';
 import {
   alignTokens,
-  copyContainer,
+  copyValue,
   isColorChannel,
   isRelativeText,
   mergeTokens,
-  readProperty,
   relative,
+  shallowCopy,
   tokenize
 } from './tokens.ts';
 
@@ -121,7 +122,7 @@ function recordInterpolator(
 ): InterpolatorFunction<unknown> {
   return (t: number): unknown => {
     for (const i in from) {
-      const f = readProperty(from, i);
+      const f = from[i];
       const e = to[i];
       if (typeof f === 'number' && typeof e === 'number') {
         // What `recompose` does for two numbers: equal ones are not written
@@ -186,40 +187,40 @@ function stringInterpolator(
 }
 
 /**
- * Tells whether start values have to be copied before they are prepared:
- * strings are replaced by their tokens, and nested objects are both start
- * value and output, so each frame would start from the result of the last one.
+ * Prepares one start value that is not a number facing a number. Strings are
+ * replaced by their tokens, and nested objects are start value and output in
+ * one, so each frame would begin with the result of the last one. Hence the
+ * work is done on copies, which are made only when a value needs one.
  *
- * @param values - Start values
- * @returns `true` when there is a string or a nested object
+ * @param key - Key of the value
+ * @param start - Start values of the caller; never changed
+ * @param from - Start values prepared so far: `start` itself, or its copy
+ * @param to - End values; strings are replaced by their tokens
+ * @param output - Object that will receive the values
+ * @returns `from`, or a new copy of `start` in its place
  */
-function needsCopy(values: TweenContainer): boolean {
-  if (Array.isArray(values)) {
-    for (let i = 0, len = values.length; i < len; i++) {
-      if (isMutable(values[i])) {
-        return true;
-      }
+function prepareStart<C extends TweenContainer>(
+  key: TweenKey,
+  start: C,
+  from: C,
+  to: TweenContainer,
+  output: C
+): C {
+  const value = (start as TweenRecord)[key];
+  let own = from;
+  if (
+    typeof value === 'string' ||
+    (typeof value === 'object' && value !== null)
+  ) {
+    if (own === start) {
+      own = shallowCopy(start);
     }
-    return false;
-  }
-  for (const i in values) {
-    if (i === '__proto__' || isMutable(values[i])) {
-      return true;
+    if (typeof value === 'object') {
+      (own as TweenRecord)[key] = copyValue(value);
     }
   }
-  return false;
-}
-
-/**
- * Tells whether preparing or rendering would change a start value itself.
- *
- * @param value - Start value
- * @returns `true` for strings, objects and arrays
- */
-function isMutable(value: TweenValue): boolean {
-  return (
-    typeof value === 'string' || (typeof value === 'object' && value !== null)
-  );
+  decompose(key, output, own, to);
+  return own;
 }
 
 /**
@@ -258,37 +259,32 @@ function Interpolator(
   }
   if (Array.isArray(start) && !start.isString) {
     const origin: TweenList = start.slice();
-    const from = needsCopy(start)
-      ? (copyContainer(start, undefined, false) as TweenList)
-      : start;
     const toList = to as TweenList;
+    let from: TweenList = start;
     // `decompose` has nothing to do for two numbers, so they are skipped
-    for (let i = 0, len = from.length; i < len; i++) {
-      const f = from[i];
-      const e = toList[i];
-      if (typeof f !== 'number' || typeof e !== 'number') {
-        decompose(i, origin, from, toList);
+    for (let i = 0, len = start.length; i < len; i++) {
+      if (typeof start[i] !== 'number' || typeof toList[i] !== 'number') {
+        from = prepareStart(i, start, from, toList, origin);
       }
     }
     return listInterpolator(from, toList, origin);
   }
   const origin: TweenRecord = { ...(start as TweenRecord) };
-  let from = start as TweenRecord;
+  const given = start as TweenRecord;
+  let from = given;
   if (typeof start === 'object' && start !== null) {
-    if (needsCopy(from)) {
-      from = copyContainer(from, undefined, false) as TweenRecord;
-      if (Object.hasOwn(origin, '__proto__')) {
+    const toRecord = to as TweenRecord;
+    for (const i in given) {
+      if (i === '__proto__') {
         // `JSON.parse` can create such a key; whoever copies the output with a
         // plain loop would replace a prototype with it
-        delete origin['__proto__'];
-      }
-    }
-    const toRecord = to as TweenRecord;
-    for (const i in from) {
-      const f = from[i];
-      const e = toRecord[i];
-      if (typeof f !== 'number' || typeof e !== 'number') {
-        decompose(i, origin, from, toRecord);
+        delete origin[i];
+        from = from === given ? shallowCopy(given) : from;
+      } else if (
+        typeof given[i] !== 'number' ||
+        typeof toRecord[i] !== 'number'
+      ) {
+        from = prepareStart(i, given, from, toRecord, origin);
       }
     }
   }
