@@ -238,7 +238,8 @@ class Timeline extends Tween<TweenRecord, TimelineEventMap> {
         const duration = params.duration;
         stagger =
           ((typeof duration === 'number' && duration) || 1000) /
-          (nodes.length - 1);
+          // A single node has no gaps: 0 would give `Infinity * 0`, `NaN`
+          (nodes.length - 1 || 1);
       }
       for (let i = 0; i < count; i++) {
         timing.push(stagger * i + offset);

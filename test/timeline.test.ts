@@ -240,4 +240,9 @@ describe('Timeline', () => {
     tl.add(a);
     assert.equal(a._repeat, 2);
   });
+
+  it('gives a sequence of one tween a finite time', () => {
+    const tl = new Timeline({ startTime: 0 });
+    assert.deepEqual(tl.getTiming('sequence', { length: 1 }, {}, 5), [5]);
+  });
 });
