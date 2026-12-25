@@ -197,6 +197,8 @@ let isStarted = false;
 let _autoPlay = false;
 /** Callbacks invoked when a tick is needed but the loop is not automatic. */
 const _onRequestTick: Array<() => unknown> = [];
+/** {@link _requestTick} is running the callbacks. */
+let _requesting = false;
 const _ticker = requestAnimationFrame;
 /** Consecutive frames without any ticker. */
 let emptyFrame = 0;
@@ -212,6 +214,10 @@ let handleLag = true;
  * loop is driven manually (`autoPlay` is off). Use it to schedule the next
  * frame yourself.
  *
+ * Register a callback once: it stays registered. Callbacks registered by
+ * another callback already run in the same update; registering one that is in
+ * the list has no effect there.
+ *
  * @param fn - Callback to invoke
  * @example
  * ```ts
@@ -221,7 +227,11 @@ let handleLag = true;
  * ```
  */
 const onRequestTick = (fn: () => unknown): void => {
-  _onRequestTick.push(fn);
+  // A callback that asks for the next tick every time, as is usual with
+  // `requestAnimationFrame`, would otherwise make this update endless.
+  if (!_requesting || !_onRequestTick.includes(fn)) {
+    _onRequestTick.push(fn);
+  }
 };
 
 /** Invokes every callback registered with {@link onRequestTick}. */
@@ -229,10 +239,17 @@ const _requestTick = (): void => {
   // Indexed rather than `for...of`: no iterator, and callbacks registered
   // meanwhile are still reached because the length is read on every step.
   const callbacks = _onRequestTick;
-  for (let i = 0; i < callbacks.length; i++) {
-    // `i < callbacks.length` guarantees the slot is filled
-    const fn = callbacks[i]!;
-    fn();
+  // A callback may call `update` itself
+  const outer = _requesting;
+  _requesting = true;
+  try {
+    for (let i = 0; i < callbacks.length; i++) {
+      // `i < callbacks.length` guarantees the slot is filled
+      const fn = callbacks[i]!;
+      fn();
+    }
+  } finally {
+    _requesting = outer;
   }
 };
 

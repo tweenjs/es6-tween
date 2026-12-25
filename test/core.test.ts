@@ -410,6 +410,27 @@ await test('onRequestTick runs on manual updates only', async () => {
   assert.deepEqual(calls, ['ticker']);
 });
 
+await test('An onRequestTick callback may ask for a tick again', async () => {
+  const core = await load();
+  const calls: string[] = [];
+  /** Asks for the next tick every time, as with `requestAnimationFrame`. */
+  const again = (): void => {
+    calls.push('again');
+    // Used to add itself for ever: the update never returned
+    if (calls.length > 100) throw new Error('endless update');
+    core.onRequestTick(again);
+  };
+  core.onRequestTick(again);
+  core.update(1);
+  core.update(2);
+  assert.deepEqual(calls, ['again', 'again']);
+
+  // Outside of an update every registration counts, as before
+  core.onRequestTick(again);
+  core.update(3);
+  assert.equal(calls.length, 4);
+});
+
 await test('autoPlay schedules frames while there are tickers', async () => {
   const core = await load();
   const ticker = makeTickers(1, [])[0]!;
