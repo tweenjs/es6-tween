@@ -138,23 +138,6 @@ const now: () => number = (function (): () => number {
 
 /** Every ticker driven by {@link update}, in insertion order. */
 const _tweens: Ticker[] = [];
-/**
- * Membership index of {@link _tweens}, so lookups do not scan the list. It is
- * trusted only while its size equals the list's length; otherwise (the list
- * was changed through {@link getAll}) it is rebuilt by {@link _isListed}.
- */
-const _listed: Set<Ticker> = new Set();
-/**
- * The list held the same ticker more than once at the last rebuild of
- * {@link _listed}: the index is then rebuilt on every lookup.
- */
-let _listedStale = false;
-/**
- * Below this many tickers a linear scan is cheaper than maintaining
- * {@link _listed}; the index is then kept empty and rebuilt when the list
- * grows past it again.
- */
-const LISTED_MIN = 256;
 /** The frame loop is scheduled. */
 let isStarted = false;
 /** Schedule the frame loop automatically, see {@link autoPlay}. */
@@ -200,37 +183,6 @@ const _requestTick = (): void => {
 };
 
 /**
- * Rebuilds {@link _listed} from {@link _tweens} if they disagree in size (the
- * list was changed through {@link getAll}) or the list held duplicates at the
- * last rebuild. Only meaningful for lists of {@link LISTED_MIN} tickers or more.
- */
-const _syncListed = (): void => {
-  if (_listedStale || _listed.size !== _tweens.length) {
-    _listed.clear();
-    for (let i = 0; i < _tweens.length; i++) {
-      // `i < _tweens.length` guarantees the slot is filled
-      _listed.add(_tweens[i]!);
-    }
-    _listedStale = _listed.size !== _tweens.length;
-  }
-};
-
-/**
- * Tells whether a ticker is in {@link _tweens}. Short lists are scanned;
- * long ones are looked up in {@link _listed}.
- *
- * @param tween - Ticker to look for
- * @returns `true` when the ticker is in the list
- */
-const _isListed = (tween: Ticker): boolean => {
-  if (_tweens.length < LISTED_MIN) {
-    return _tweens.indexOf(tween) !== -1;
-  }
-  _syncListed();
-  return _listed.has(tween);
-};
-
-/**
  * Adds a tween to the update loop. A tween that is already in the list is
  * moved to its end. Starts the frame loop when `autoPlay` is on.
  *
@@ -244,15 +196,10 @@ const _isListed = (tween: Ticker): boolean => {
  * ```
  */
 const add = (tween: Ticker): void => {
-  if (_tweens.length < LISTED_MIN) {
-    const i = _tweens.indexOf(tween);
-    if (i > -1) {
-      _tweens.splice(i, 1);
-    }
-  } else if (_isListed(tween)) {
-    _tweens.splice(_tweens.indexOf(tween), 1);
-  } else {
-    _listed.add(tween);
+  const i = _tweens.indexOf(tween);
+
+  if (i > -1) {
+    _tweens.splice(i, 1);
   }
 
   _tweens.push(tween);
@@ -277,10 +224,8 @@ const add = (tween: Ticker): void => {
  * onTick((time) => console.log(time));
  * ```
  */
-const onTick = (fn: (time: number, preserve?: boolean) => unknown): number => {
-  // Not indexed: the size check of `_isListed` rebuilds the index.
-  return _tweens.push({ update: fn });
-};
+const onTick = (fn: (time: number, preserve?: boolean) => unknown): number =>
+  _tweens.push({ update: fn });
 
 /**
  * Sets after how many empty frames the update loop stops itself.
@@ -356,7 +301,6 @@ const autoPlay = (state: boolean): void => {
  */
 const removeAll = (): void => {
   _tweens.length = 0;
-  _listed.clear();
   cancelAnimationFrame(_tick);
   isStarted = false;
 };
@@ -374,8 +318,15 @@ const removeAll = (): void => {
  * const running = get(tween);
  * ```
  */
-const get = <T extends Ticker>(tween: T): T | null =>
-  _isListed(tween) ? tween : null;
+const get = <T extends Ticker>(tween: T): T | null => {
+  for (let i = 0; i < _tweens.length; i++) {
+    if (tween === _tweens[i]) {
+      return tween;
+    }
+  }
+
+  return null;
+};
 
 /**
  * Tells whether a tween is in the update loop.
@@ -406,16 +357,9 @@ const has = (tween: Ticker): boolean => {
  * ```
  */
 const remove = (tween: Ticker): void => {
-  if (_tweens.length < LISTED_MIN) {
-    const i = _tweens.indexOf(tween);
-    if (i !== -1) {
-      _tweens.splice(i, 1);
-    }
-  } else {
-    _syncListed();
-    if (_listed.delete(tween)) {
-      _tweens.splice(_tweens.indexOf(tween), 1);
-    }
+  const i = _tweens.indexOf(tween);
+  if (i !== -1) {
+    _tweens.splice(i, 1);
   }
   if (_tweens.length === 0) {
     cancelAnimationFrame(_tick);

@@ -1,0 +1,405 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import type * as Core from '../packages/es6-tween/src/core.ts';
+import type { FrameCallback } from '../packages/es6-tween/src/shim.ts';
+
+/** A ticker that knows its name, for readable update orders. */
+interface NamedTicker extends Core.Ticker {
+  /** Name shown in the recorded order */
+  name: string;
+}
+
+/** Frames requested by the scheduler and not cancelled, by handle. */
+const frames = new Map<number, FrameCallback>();
+/** Last handle given out. */
+let lastFrame = 0;
+
+// The scheduler looks these up once, when it is imported. Replacing them makes
+// `autoPlay` run only when a test runs the frame.
+globalThis.requestAnimationFrame = (callback) => {
+  frames.set(++lastFrame, callback);
+  return lastFrame;
+};
+globalThis.cancelAnimationFrame = (handle) => {
+  frames.delete(handle);
+};
+
+/** Number of module instances loaded so far. */
+let instances = 0;
+
+/**
+ * Loads a scheduler of its own for a test: its state is module-level, and
+ * whether `getAll` was ever called may change how it works inside.
+ *
+ * @returns A fresh instance of `core.ts`
+ */
+const load = async (): Promise<typeof Core> => {
+  frames.clear();
+  // A variable, because TypeScript cannot resolve a path with a query
+  const url = `../packages/es6-tween/src/core.ts?instance=${++instances}`;
+  return (await import(url)) as typeof Core;
+};
+
+/**
+ * Makes tickers named `0`, `1`, … that record their name on every update.
+ *
+ * @param count - Number of tickers
+ * @param order - List to record the names in
+ * @param actions - What some of them do in their update, by name
+ * @returns The tickers
+ */
+const makeTickers = (
+  count: number,
+  order: string[],
+  actions: Record<string, () => void> = {}
+): NamedTicker[] =>
+  Array.from({ length: count }, (_, i) => ({
+    name: String(i),
+    update(): void {
+      order.push(this.name);
+      actions[this.name]?.();
+    }
+  }));
+
+/**
+ * Names from `from` up to, but not including, `to`.
+ *
+ * @param from - First number
+ * @param to - Number after the last one
+ * @returns The names
+ */
+const range = (from: number, to: number): string[] =>
+  Array.from({ length: to - from }, (_, i) => String(from + i));
+
+/** A short list and a long one, which an index for lookups may treat differently. */
+const SIZES = [5, 3000];
+
+for (const size of SIZES) {
+  for (const shared of [false, true]) {
+    const label = `${size} tickers, list ${shared ? 'shared' : 'private'}`;
+
+    /**
+     * Loads a scheduler and hands its list out first if the round asks for it.
+     *
+     * @returns A fresh instance of `core.ts`
+     */
+    const start = async (): Promise<typeof Core> => {
+      const core = await load();
+      if (shared) core.getAll();
+      return core;
+    };
+
+    await test(`add, has, get, remove (${label})`, async () => {
+      const core = await start();
+      const order: string[] = [];
+      const tickers = makeTickers(size, order);
+      const [first, second] = tickers as [NamedTicker, NamedTicker];
+      const stranger = makeTickers(1, order)[0]!;
+      for (const ticker of tickers) core.add(ticker);
+      assert.equal(core.has(first), true);
+      assert.equal(core.get(first), first);
+      assert.equal(core.has(stranger), false);
+      assert.equal(core.get(stranger), null);
+
+      core.remove(stranger);
+      core.remove(second);
+      core.remove(second);
+      assert.equal(core.has(second), false);
+      // Adding a listed ticker again moves it to the end
+      core.add(first);
+      core.update(1);
+      assert.deepEqual(order, [...range(2, size), '0']);
+      assert.deepEqual(core.getAll(), [...tickers.slice(2), first]);
+    });
+
+    await test(`every ticker removes itself in one frame (${label})`, async () => {
+      const core = await start();
+      const order: string[] = [];
+      const tickers = makeTickers(size, order);
+      for (const ticker of tickers) {
+        const { update } = ticker;
+        ticker.update = function (this: NamedTicker, time): void {
+          update.call(this, time);
+          core.remove(this);
+          assert.equal(core.has(this), false);
+        };
+        core.add(ticker);
+      }
+      core.update(1);
+      assert.deepEqual(order, range(0, size));
+      core.update(2);
+      assert.equal(order.length, size);
+      assert.equal(core.getAll().length, 0);
+    });
+
+    await test(`list changes during an update (${label})`, async () => {
+      /**
+       * Runs one frame in which ticker `2` does something.
+       *
+       * @param action - What it does, given the scheduler and the tickers
+       * @returns Names of the updated tickers, in order
+       */
+      const run = async (
+        action: (core: typeof Core, tickers: NamedTicker[]) => void
+      ): Promise<string[]> => {
+        const core = await start();
+        const order: string[] = [];
+        let done = false;
+        const tickers = makeTickers(size, order, {
+          2: () => {
+            if (done) return;
+            done = true;
+            action(core, tickers);
+          }
+        });
+        for (const ticker of tickers) core.add(ticker);
+        core.update(1);
+        return order;
+      };
+      const [t0, t1, t2, t3] = [0, 1, 2, 3];
+
+      // Added tickers still run in the same frame
+      assert.deepEqual(
+        await run((core) => core.add({ update: () => undefined })),
+        range(0, size)
+      );
+      assert.deepEqual(await run((core, t) => core.remove(t[t2]!)), range(0, size));
+      assert.deepEqual(await run((core, t) => core.remove(t[t0]!)), range(0, size));
+      // The cursor steps back one place whenever the list got shorter. The next
+      // three are bugs of long standing, pinned so that a fix is deliberate:
+      // removing a later ticker updates the running one twice,
+      assert.deepEqual(await run((core, t) => core.remove(t[t3]!)), [
+        ...range(0, 3),
+        '2',
+        ...range(4, size)
+      ]);
+      // removing two earlier ones skips the next one,
+      assert.deepEqual(
+        await run((core, t) => {
+          core.remove(t[t0]!);
+          core.remove(t[t1]!);
+        }),
+        [...range(0, 3), ...range(4, size)]
+      );
+      // and so does moving itself to the end, where it runs again.
+      assert.deepEqual(await run((core, t) => core.add(t[t2]!)), [
+        ...range(0, 3),
+        ...range(4, size),
+        '2'
+      ]);
+      assert.deepEqual(await run((core) => core.removeAll()), range(0, 3));
+      // The list may be asked for in the middle of a frame
+      assert.deepEqual(
+        await run((core, t) => {
+          core.remove(t[t2]!);
+          assert.equal(core.getAll().length, size - 1);
+          core.remove(t[t3]!);
+        }),
+        [...range(0, 3), ...range(4, size)]
+      );
+      // An update inside an update visits all, then the outer one goes on
+      assert.deepEqual(
+        await run((core, t) => {
+          core.update(2);
+          core.remove(t[t2]!);
+        }),
+        [...range(0, 3), ...range(0, size), ...range(3, size)]
+      );
+    });
+
+    await test(`a throwing ticker ends the frame, not the loop (${label})`, async () => {
+      const core = await start();
+      const order: string[] = [];
+      let broken = true;
+      const tickers = makeTickers(size, order, {
+        2: () => {
+          core.remove(tickers[0]!);
+          if (broken) throw new Error('broken ticker');
+        }
+      });
+      for (const ticker of tickers) core.add(ticker);
+      assert.throws(() => core.update(1), { message: 'broken ticker' });
+      assert.deepEqual(order, range(0, 3));
+      broken = false;
+      order.length = 0;
+      core.update(2);
+      assert.deepEqual(order, range(1, size));
+    });
+
+    await test(`onTick and removeAll (${label})`, async () => {
+      const core = await start();
+      const calls: unknown[][] = [];
+      for (const ticker of makeTickers(size, [])) core.add(ticker);
+      assert.equal(core.onTick((...args) => calls.push(args)), size + 1);
+      core.update(7, true);
+      core.update(8);
+      assert.deepEqual(calls, [
+        [7, true],
+        [8, undefined]
+      ]);
+      core.removeAll();
+      core.update(9);
+      assert.equal(calls.length, 2);
+      assert.equal(core.onTick(() => undefined), 1);
+    });
+  }
+
+  await test(`getAll is the live list and may be changed (${size} tickers)`, async () => {
+    const core = await load();
+    const order: string[] = [];
+    const tickers = makeTickers(size, order);
+    const outsider = makeTickers(1, order)[0]!;
+    outsider.name = 'outsider';
+    for (const ticker of tickers) core.add(ticker);
+    const list = core.getAll();
+    assert.equal(core.getAll(), list);
+
+    // Same length before and after, so nothing but the list can tell
+    list[1] = outsider;
+    assert.equal(core.has(outsider), true);
+    assert.equal(core.has(tickers[1]!), false);
+    core.remove(tickers[1]!);
+    assert.equal(list.length, size);
+    core.update(1);
+    assert.deepEqual(order, ['0', 'outsider', ...range(2, size)]);
+    core.remove(outsider);
+    assert.equal(list.includes(outsider), false);
+
+    // The same ticker twice: the first one goes
+    list.push(tickers[0]!);
+    core.remove(tickers[0]!);
+    assert.equal(core.has(tickers[0]!), true);
+    assert.equal(list[0], tickers[2]);
+
+    core.removeAll();
+    assert.equal(list.length, 0);
+    core.add(outsider);
+    assert.deepEqual(list, [outsider]);
+  });
+}
+
+await test('Random changes keep a private list equal to a plain one', async () => {
+  const core = await load();
+  // The reference is what the scheduler promises, written as simply as possible
+  const expected: NamedTicker[] = [];
+  const order: string[] = [];
+  const tickers = makeTickers(4000, order);
+  let seed = 1;
+  const random = (limit: number): number => {
+    seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff;
+    return Math.floor((seed / 0x80000000) * limit);
+  };
+  // Grow, shrink and grow again so that an index, if there is one, comes and goes
+  for (const [adds, removes] of [
+    [3000, 500],
+    [500, 4000],
+    [4000, 1000]
+  ] as Array<[number, number]>) {
+    for (let step = adds + removes; step > 0; step--) {
+      const ticker = tickers[random(tickers.length)]!;
+      const i = expected.indexOf(ticker);
+      assert.equal(core.has(ticker), i !== -1);
+      if (i !== -1) expected.splice(i, 1);
+      if (random(adds + removes) < adds) {
+        core.add(ticker);
+        expected.push(ticker);
+      } else {
+        core.remove(ticker);
+      }
+    }
+    order.length = 0;
+    core.update(1);
+    assert.deepEqual(
+      order,
+      expected.map((ticker) => ticker.name)
+    );
+  }
+  assert.deepEqual(core.getAll(), expected);
+});
+
+await test('onRequestTick runs on manual updates only', async () => {
+  const core = await load();
+  const calls: string[] = [];
+  core.onRequestTick(() => {
+    calls.push('first');
+    // Registered during the tick: still runs in it
+    if (calls.length === 1) core.onRequestTick(() => calls.push('late'));
+  });
+  core.add({ update: () => calls.push('ticker') });
+  core.update(1);
+  assert.deepEqual(calls, ['first', 'late', 'ticker']);
+
+  calls.length = 0;
+  core.autoPlay(true);
+  core.add({ update: () => undefined });
+  core.update(2);
+  assert.deepEqual(calls, ['ticker']);
+});
+
+await test('autoPlay schedules frames while there are tickers', async () => {
+  const core = await load();
+  const ticker = makeTickers(1, [])[0]!;
+  core.add(ticker);
+  assert.equal(core.isRunning(), false);
+  assert.equal(frames.size, 0);
+
+  core.autoPlay(true);
+  core.add(ticker);
+  assert.equal(core.isRunning(), true);
+  assert.equal(frames.size, 1);
+  const [[handle, frame]] = [...frames] as [[number, FrameCallback]];
+  frames.delete(handle);
+  frame(1);
+  assert.equal(frames.size, 1);
+
+  core.remove(ticker);
+  assert.equal(core.isRunning(), false);
+  assert.equal(frames.size, 0);
+
+  core.add(ticker);
+  core.removeAll();
+  assert.equal(core.isRunning(), false);
+  assert.equal(frames.size, 0);
+});
+
+await test('The loop stops after too many empty frames', async () => {
+  const core = await load();
+  assert.equal(core.isLagSmoothing(), true);
+  core.FrameThrottle(2); // stops once 2 * 1.05 frames were empty
+  assert.deepEqual(
+    [1, 2, 3, 4, 5].map((time) => core.update(time)),
+    [true, true, true, false, true]
+  );
+  core.ToggleLagSmoothing(false);
+  assert.equal(core.isLagSmoothing(), false);
+  for (let time = 6; time < 20; time++) assert.equal(core.update(time), true);
+  core.ToggleLagSmoothing();
+  assert.equal(core.isLagSmoothing(), true);
+  assert.equal(core.update(20), false);
+  // A new ticker starts the count again
+  core.update(21);
+  core.add({ update: () => undefined });
+  core.removeAll();
+  core.FrameThrottle();
+  for (let count = 0; count < 126; count++) {
+    assert.equal(core.update(count), true);
+  }
+  assert.equal(core.update(126), false);
+});
+
+await test('now is a millisecond clock that never goes back', async () => {
+  const { now } = await load();
+  const start = now();
+  assert.equal(typeof start, 'number');
+  assert.ok(now() >= start);
+});
+
+await test('Plugins starts empty and keeps what is registered', async () => {
+  const { Plugins } = await load();
+  assert.deepEqual(Object.keys(Plugins), []);
+  const plugin: Core.TweenPlugin = { skipProcess: true };
+  Plugins.example = plugin;
+  assert.equal(Plugins.example, plugin);
+  assert.deepEqual(Object.keys(Plugins), ['example']);
+});
