@@ -226,7 +226,7 @@ await test('Physics easings keep their values', { skip }, async () => {
   });
   check(
     bezierTwoSegments,
-    [0, 0, 0.3893102124449797, 0.9048613944425596, 1.0456373807857744, 1.2002195477616624, 1.0128303507808596, 0.6311626045207959, 0.20820930493064224, 1, 0],
+    [0, 0, 0.3893102124449797, 0.9048613944425596, 1.0456373807857744, 1.2002195477616624, 1.0128303507808596, 0.6311626045207959, 0.20820930493064224, 0, 0],
     'bezier(two segments)'
   );
   assert.equal(!!bezierTwoSegments.returnsToSelf, true, 'bezier(two segments)');
@@ -236,7 +236,6 @@ await test('Physics oddities stay as they are', { skip }, async () => {
   const P = await load();
   // Without anticipation, progress before the start gives NaN
   assert.ok(Number.isNaN(P.spring()(-0.1)));
-  // A bezier that returns to 0 still ends at 1
   const back = P.bezier({
     points: [
       { x: 0, y: 0, cp: [{ x: 0.3, y: 1 }] },
@@ -245,7 +244,7 @@ await test('Physics oddities stay as they are', { skip }, async () => {
   });
   assert.equal(back.returnsToSelf, true);
   assert.ok(back(0.999) < 0.01);
-  assert.equal(back(1), 1);
+  assert.equal(back(1), 0);
 });
 
 await test('Bezier coordinates given as strings act as numbers', { skip }, async () => {

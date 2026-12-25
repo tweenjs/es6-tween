@@ -641,7 +641,7 @@ export function bezier(options: BezierOptions): PhysicsEasing {
     if (t === 0) {
       return 0;
     } else if (t === 1) {
-      return 1;
+      return returnsToSelf ? 0 : 1;
     }
     return yForX(t, segments, returnsToSelf);
   };
