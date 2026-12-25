@@ -18,10 +18,14 @@ export type ScrollValue = number | string | Element | null | undefined;
 export interface ScrollState {
   /** Scrollable element */
   node: Element;
-  /** Start position in pixels */
+  /** Start position of `scrollTop` in pixels */
   sv: number;
-  /** Distance to scroll in pixels */
+  /** Distance of `scrollTop` in pixels */
   ev: number;
+  /** Start position of `scrollLeft` in pixels */
+  svLeft?: number;
+  /** Distance of `scrollLeft` in pixels */
+  evLeft?: number;
 }
 
 /**
@@ -40,9 +44,22 @@ const getOffset = function (
   const target: unknown = typeof v === 'string' ? Selector(v) : v;
   if (target !== undefined && target !== null) {
     if (target instanceof Element) {
-      return target.getBoundingClientRect()[
-        p === 'scrollLeft' ? 'left' : 'top'
-      ];
+      const left = p === 'scrollLeft';
+      const side = left ? 'left' : 'top';
+      // The rectangle is relative to the viewport: add what is scrolled away.
+      // The rectangle of the root element already moves with the scroll, any
+      // other container has its own place (and border) to take off.
+      let offset = target.getBoundingClientRect()[side] + (n[p] || 0);
+      if (
+        n !== document.documentElement &&
+        n !== document.scrollingElement &&
+        n.getBoundingClientRect
+      ) {
+        offset -=
+          n.getBoundingClientRect()[side] +
+          ((left ? n.clientLeft : n.clientTop) || 0);
+      }
+      return offset;
     }
     return Number(target);
   }
@@ -73,8 +90,16 @@ export const scroll: TweenPlugin<ScrollState, ScrollValue> = {
   init(start: ScrollValue, end: ScrollValue, prop: string): void {
     const node = this.node;
     const axis = prop as ScrollProperty;
-    this.sv = getOffset(start, axis, node);
-    this.ev = getOffset(end, axis, node) - this.sv;
+    const from = getOffset(start, axis, node);
+    const distance = getOffset(end, axis, node) - from;
+    // The two axes of one tween must not share their numbers
+    if (axis === 'scrollLeft') {
+      this.svLeft = from;
+      this.evLeft = distance;
+    } else {
+      this.sv = from;
+      this.ev = distance;
+    }
   },
   /**
    * Writes the scroll position.
@@ -94,7 +119,12 @@ export const scroll: TweenPlugin<ScrollState, ScrollValue> = {
     _e: number,
     prop: string
   ): void {
-    this.node[prop as ScrollProperty] = this.sv + this.ev * value;
+    if (prop === 'scrollLeft') {
+      this.node.scrollLeft =
+        (this.svLeft as number) + (this.evLeft as number) * value;
+    } else {
+      this.node[prop as ScrollProperty] = this.sv + this.ev * value;
+    }
   }
 };
 
