@@ -163,6 +163,12 @@ const INDEX_MIN = 1024;
 let _indexed = false;
 /** While {@link _indexed}: slot of every listed ticker. Empty otherwise. */
 const _slots: Map<Ticker, number> = new Map();
+/**
+ * The list may hold something without an `update` method. Such an entry is
+ * passed over, so that it cannot stop the tweens behind it. Looking at every
+ * entry costs time in every frame, hence only from the first one on.
+ */
+let _unchecked = false;
 /** Changes whenever the scheduler adds or removes a ticker. */
 let _changes = 0;
 
@@ -360,6 +366,9 @@ const _drop = (tween: Ticker): void => {
  * @returns New number of listed tickers
  */
 const _append = (tween: Ticker): number => {
+  if (typeof (tween as Ticker | undefined)?.update !== 'function') {
+    _unchecked = true;
+  }
   const length = _tweens.push(tween);
   if (_indexed) {
     _slots.set(tween, length - 1);
@@ -471,7 +480,7 @@ const ToggleLagSmoothing = (_state: boolean = true): void => {
  */
 const getAll = (): Ticker[] => {
   if (!_shared) {
-    _shared = true;
+    _shared = _unchecked = true;
     _slots.clear();
     _indexed = false;
     _compact();
@@ -626,6 +635,12 @@ const _run = (
       continue;
     }
     frame.next = slot;
+    if (
+      _unchecked &&
+      typeof (tween as Ticker | undefined)?.update !== 'function'
+    ) {
+      continue;
+    }
     tween.update(time, preserve);
 
     if (changes !== _changes || length !== _tweens.length) {

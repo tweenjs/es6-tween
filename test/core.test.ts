@@ -540,3 +540,31 @@ await test('Plugins starts empty and keeps what is registered', async () => {
   assert.equal(Plugins.example, plugin);
   assert.deepEqual(Object.keys(Plugins), ['example']);
 });
+
+await test('entries that cannot be updated are passed over', async () => {
+  for (const invalid of [undefined, null, 5, {}, { update: 1 }]) {
+    for (const size of [2, 1500]) {
+      const core = await load();
+      const order: string[] = [];
+      const tickers = makeTickers(size, order);
+      core.add(tickers[0]!);
+      core.add(invalid as unknown as Core.Ticker);
+      for (const ticker of tickers.slice(1)) {
+        core.add(ticker);
+      }
+      core.update(0);
+      assert.deepEqual(order, range(0, size));
+      core.remove(invalid as unknown as Core.Ticker);
+      core.update(1);
+      assert.equal(order.length, 2 * size);
+    }
+  }
+  // Written into the list by whoever holds it
+  const core = await load();
+  const order: string[] = [];
+  const [first, second] = makeTickers(2, order);
+  core.add(first!);
+  core.getAll().push(undefined as unknown as Core.Ticker, second!);
+  core.update(0);
+  assert.deepEqual(order, ['0', '1']);
+});
