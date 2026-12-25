@@ -618,14 +618,20 @@ export const copyContainer = (
     }
     return list;
   }
-  const record: TweenRecord = {};
+  const isPlain = Object.getPrototypeOf(source) === Object.prototype;
+  const record: TweenRecord = isPlain ? { ...source } : {};
   for (const prop in source) {
     if (prop === '__proto__') {
+      if (isPlain) {
+        delete record[prop];
+      }
       continue;
     }
     const value = readProperty(source, prop);
     if (typeof value !== 'object' || (value !== null && isNode(value))) {
-      record[prop] = value;
+      if (!isPlain) {
+        record[prop] = value;
+      }
     } else if (value === null) {
       record[prop] = legacy ? {} : null;
     } else {
