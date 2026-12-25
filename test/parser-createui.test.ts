@@ -1,7 +1,7 @@
 /**
  * Characterisation tests of the HTML/JSON parser and of `createUi`: they pin
- * down the present behaviour of the built packages, quirks included, with a
- * stub DOM.
+ * down the present behaviour of the built packages with a stub DOM, and guard
+ * the fixes of hostile markup.
  *
  * Run `bun run build` first.
  */
@@ -116,6 +116,18 @@ globals.document = {
   }
 };
 
+/** Node's own, restored after the clobbering test. */
+const realEventTarget = globalThis.EventTarget;
+
+/** `Tween.fromTo` before {@link load} replaces it. */
+const realFromTo = (
+  skip
+    ? undefined
+    : ((await import(
+        path.join(packages, 'es6-tween/dist/index.js')
+      )) as typeof import('../packages/es6-tween/src/index.ts')).Tween.fromTo
+) as typeof import('../packages/es6-tween/src/index.ts').Tween.fromTo;
+
 /** One call of `Tween.fromTo`. */
 interface Call {
   elem: unknown;
@@ -190,7 +202,7 @@ await test('parseAttributes creates and starts tweens', { skip }, async () => {
     a: [1, 2, true],
     l: 1, // no letters: parsed as one number
     b: 'word',
-    c: Object.prototype.toString, // current behaviour (bug)
+    c: 'toString', // a word, not the built-in
     d: Easing.Quadratic.InOut, // missing parts are skipped
     e: Easing,
     f: 3
@@ -205,12 +217,168 @@ await test('parseAttributes creates and starts tweens', { skip }, async () => {
   assert.equal(calls[1]?.starts, 1);
 });
 
-await test('parseAttributes throws on invalid JSON', { skip }, async () => {
+/**
+ * Runs a function with `console.warn` captured.
+ *
+ * @param run - Function to run
+ * @returns The arguments of every warning
+ */
+const warnings = (run: () => void): unknown[][] => {
+  const seen: unknown[][] = [];
+  const real = console.warn;
+  console.warn = (...args: unknown[]): void => {
+    seen.push(args);
+  };
+  try {
+    run();
+  } finally {
+    console.warn = real;
+  }
+  return seen;
+};
+
+await test('a bad element is warned about and skipped', { skip }, async () => {
   const { parser, calls } = await load();
-  // `anim-opts` is parsed even without values to animate
-  selectors.set('*', [new Stub('div', { 'anim-opts': '{bad' })]);
-  assert.throws(() => parser.parseAttributes(), SyntaxError);
-  assert.equal(calls.length, 0);
+  const bad = [
+    new Stub('div', { 'anim-opts': '{bad' }),
+    new Stub('div', { 'anim-to': '{' })
+  ];
+  const good = new Stub('div', { 'anim-to': '{"x":1}' });
+  selectors.set('*', [...bad, good]);
+  const seen = warnings(() => parser.parseAttributes());
+  assert.deepEqual(
+    calls.map((c) => c.elem),
+    [good]
+  );
+  assert.deepEqual(
+    seen.map((w) => w[1]),
+    bad,
+    'one warning per bad element'
+  );
+  assert.ok(seen.every((w) => w[2] instanceof SyntaxError));
+});
+
+await test('option strings reach own members only', { skip }, async () => {
+  const { parser, calls, Easing } = await load();
+  const words = ['constructor', '__proto__', 'toString', '__defineGetter__'];
+  const paths = [
+    'constructor.constructor.In',
+    'constructor.assign.In',
+    '__proto__.In',
+    'toString.call.In',
+    'Quadratic.constructor.In',
+    'Quadratic.In.constructor'
+  ];
+  selectors.set('*', [
+    new Stub('div', {
+      'anim-to': '{"x":1}',
+      'anim-opts': JSON.stringify({ w: words.join(), p: paths.join() })
+    })
+  ]);
+  parser.parseAttributes();
+  assert.deepEqual(calls[0]?.opts.w, words);
+  assert.deepEqual(calls[0]?.opts.p, [
+    Easing,
+    Easing,
+    Easing,
+    Easing,
+    Easing.Quadratic.In,
+    Easing.Quadratic.In
+  ]);
+});
+
+await test('a `null` inside a path does not throw', { skip }, async () => {
+  const { parser, calls, Easing } = await load();
+  const table = Easing as unknown as Record<string, unknown>;
+  table.Custom = { none: null };
+  selectors.set('*', [
+    new Stub('div', {
+      'anim-to': '{"x":1}',
+      'anim-opts': '{"easing":"Custom.none.In"}'
+    })
+  ]);
+  parser.parseAttributes();
+  delete table.Custom;
+  assert.equal(calls[0]?.opts.easing, null);
+});
+
+await test('`on` and `emit` in markup cannot pollute', { skip }, async () => {
+  const core = (await import(
+    path.join(packages, 'es6-tween/dist/index.js')
+  )) as typeof import('../packages/es6-tween/src/index.ts');
+  const recorder = core.Tween.fromTo;
+  core.Tween.fromTo = realFromTo;
+  const { parser } = await load();
+  core.Tween.fromTo = realFromTo;
+  const before = Object.getOwnPropertyNames(Object.prototype);
+  selectors.set('*', [
+    new Stub('div', {
+      'anim-to': '{"x":1}',
+      'anim-opts':
+        '{"on":"e,constructor.assign.In","emit":"e,__proto__,abc"}'
+    })
+  ]);
+  try {
+    warnings(() => parser.parseAttributes());
+    assert.deepEqual(Object.getOwnPropertyNames(Object.prototype), before);
+  } finally {
+    core.Tween.fromTo = recorder;
+    for (const key of ['0', '1', '2']) {
+      delete (Object.prototype as Record<string, unknown>)[key];
+    }
+  }
+});
+
+await test('`<form>` and `<select>` are animated as one', { skip }, async () => {
+  const { parser, calls } = await load();
+  const form = Object.assign(new Stub('form', { 'anim-to': '{"x":1}' }), {
+    length: 2,
+    0: new Stub('input'),
+    1: new Stub('input')
+  });
+  selectors.set('*', [form]);
+  parser.parseAttributes();
+  assert.deepEqual(
+    calls.map((c) => c.elem),
+    [form]
+  );
+});
+
+await test('clobbered DOM methods are bypassed', { skip }, async () => {
+  const { parser, calls } = await load();
+  // What `<input name="getAttribute">` does to its form
+  const form = Object.assign(new Stub('form', { 'anim-to': '{"x":1}' }), {
+    getAttribute: new Stub('input') as unknown,
+    addEventListener: new Stub('input') as unknown,
+    length: new Stub('input')
+  });
+  form.attributes['anim-on'] = 'click';
+  const doc = globals.document as Record<string, unknown>;
+  const query = doc.querySelectorAll;
+  selectors.set('*', [form]);
+  globals.Element = Stub;
+  globals.EventTarget = Stub;
+  globals.Document = { prototype: { querySelectorAll: query } };
+  // What `<img name="querySelectorAll">` does to the document
+  doc.querySelectorAll = new Stub('img');
+  try {
+    assert.deepEqual(
+      warnings(() => parser.parseAttributes()),
+      []
+    );
+  } finally {
+    doc.querySelectorAll = query;
+    delete globals.Element;
+    delete globals.Document;
+    // Node defines its own `EventTarget`
+    globals.EventTarget = realEventTarget;
+  }
+  assert.deepEqual(
+    calls.map((c) => c.elem),
+    [form]
+  );
+  form.fire('click');
+  assert.equal(calls[0]?.starts, 1);
 });
 
 await test('parseJSON animates the selected nodes', { skip }, async () => {
@@ -306,6 +474,11 @@ await test('createUi builds controls that drive the tween', { skip }, async () =
   get('repeat').fire('change');
   assert.equal(get('seek').attributes.max, '400');
   assert.equal(get('seek').attributes.disabled, undefined);
+  // Text without a number is put back, and the tween is left alone
+  get('repeat').value = 'twice';
+  get('repeat').fire('change');
+  assert.equal(get('repeat').value, '2');
+  assert.equal(get('seek').attributes.max, '400');
   assert.deepEqual(log, [
     ['play'],
     ['restart'],
@@ -325,4 +498,27 @@ await test('createUi builds controls that drive the tween', { skip }, async () =
   get('easing').value = 'missing';
   get('easing').fire('change');
   assert.equal(log.length, 8);
+});
+
+await test('the seek maximum follows the duration', { skip }, async () => {
+  const { createUi } = (await import(
+    uiFile
+  )) as typeof import('../packages/es6tween-tool-createui/createui.ts');
+  const tween = {
+    _duration: 100,
+    _repeat: 2,
+    _yoyo: false,
+    _reversed: false,
+    duration(amount: number): void {
+      this._duration = amount;
+    },
+    repeat(): void {},
+    easing(): void {}
+  };
+  const container = new Stub('body');
+  createUi(tween, container as unknown as Element);
+  const duration = container.querySelector('#duration') as Stub;
+  duration.value = '150';
+  duration.fire('input');
+  assert.equal(container.querySelector('#seek')?.attributes.max, '450');
 });
