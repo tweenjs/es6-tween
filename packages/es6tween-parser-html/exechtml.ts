@@ -60,6 +60,13 @@ const AttrInfo = {
 const PATH_CACHE_LIMIT = 512;
 
 /**
+ * Longest path kept by {@link splitPath}. The paths come from markup and JSON,
+ * so the entry limit alone would not bound the memory the cache retains; the
+ * longest easing name is far below this.
+ */
+const PATH_CACHE_MAX_LENGTH = 64;
+
+/**
  * Split parts of the dotted paths seen so far. Reusing the same part strings
  * lets the engine skip hashing fresh key strings on every lookup; only the
  * split is cached, the lookups themselves still run every time.
@@ -76,7 +83,10 @@ const splitPath = function (value: string): string[] {
   let parts = pathCache.get(value);
   if (parts === undefined) {
     parts = value.split('.');
-    if (pathCache.size < PATH_CACHE_LIMIT) {
+    if (
+      pathCache.size < PATH_CACHE_LIMIT &&
+      value.length <= PATH_CACHE_MAX_LENGTH
+    ) {
       pathCache.set(value, parts);
     }
   }
