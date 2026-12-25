@@ -39,7 +39,7 @@ import {
   type TweenRecord,
   type TweenValue
 } from './constants.ts';
-import { relative } from './tokens.ts';
+import { readProperty, relative } from './tokens.ts';
 
 /** Event name → listener argument tuple. */
 export interface EventMap {
@@ -991,10 +991,10 @@ class Tween<
             }
             continue;
           }
-          const current = object && bag(object)[property];
+          const current = object && readProperty(bag(object), property);
           let start: TweenValue = current && deepCopy(current);
-          const end = endBag[property];
-          const plugin = Plugins[property];
+          const end = readProperty(endBag, property);
+          const plugin = readProperty(Plugins, property);
           if (plugin && plugin.init) {
             plugin.init.call(this.asPlugin(), start, end, property, object);
             if (start === undefined && startBag[property]) {
@@ -1440,7 +1440,7 @@ class Tween<
         ) {
           continue;
         }
-        const end = endBag[property];
+        const end = readProperty(endBag, property);
         const propertyEasing =
           typeof currentEasing === 'function'
             ? currentEasing

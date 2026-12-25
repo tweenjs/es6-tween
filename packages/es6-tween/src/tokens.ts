@@ -367,6 +367,22 @@ export const tokenize = (str: string): DecomposedString => {
 };
 
 /**
+ * Reads `from[key]` for a loop that enumerates `from`.
+ *
+ * Written inside the `for...in` loop, V8 compiles the read to one that expects
+ * the first name it saw. It fails at the second name, and the function around
+ * it is thrown out of optimised code again and again. The read has to be in a
+ * function of its own.
+ *
+ * @typeParam V - Type of the values
+ * @param from - Container that is enumerated
+ * @param key - Current name
+ * @returns The value
+ */
+export const readProperty = <V>(from: Record<string, V>, key: string): V =>
+  from[key] as V;
+
+/**
  * Text of a decomposed string.
  *
  * @param list - Tokens
@@ -534,7 +550,7 @@ export const copyContainer = (
     if (prop === '__proto__') {
       continue;
     }
-    const value = source[prop];
+    const value = readProperty(source, prop);
     if (typeof value !== 'object' || (value !== null && isNode(value))) {
       record[prop] = value;
     } else if (value === null) {

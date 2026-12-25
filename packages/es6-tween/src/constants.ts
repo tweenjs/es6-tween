@@ -4,6 +4,7 @@ import {
   isRelativeText,
   joinText,
   mergeTokens,
+  readProperty,
   relative,
   tokenize
 } from './tokens.ts';
@@ -1129,7 +1130,7 @@ export const SET_NESTED = function <V>(nested: V): V {
         propExtract(level1, prop);
         continue;
       }
-      const level2 = bag1[prop];
+      const level2 = readProperty(bag1, prop);
       if (isContainer(level2)) {
         const bag2 = bag(level2);
         for (const prop2 in bag2) {
@@ -1137,7 +1138,7 @@ export const SET_NESTED = function <V>(nested: V): V {
             propExtract(level2, prop2);
             continue;
           }
-          const level3 = bag2[prop2];
+          const level3 = readProperty(bag2, prop2);
           if (isContainer(level3)) {
             for (const prop3 in bag(level3)) {
               if (isNestedKey(prop3)) {

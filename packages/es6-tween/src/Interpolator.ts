@@ -14,6 +14,7 @@ import {
   copyContainer,
   isRelativeText,
   mergeTokens,
+  readProperty,
   relative,
   tokenize
 } from './tokens.ts';
@@ -142,7 +143,7 @@ function recordInterpolator(
 ): InterpolatorFunction<unknown> {
   return (t: number): unknown => {
     for (const i in from) {
-      const f = from[i];
+      const f = readProperty(from, i);
       const e = to[i];
       if (typeof f === 'number' && typeof e === 'number') {
         // What `recompose` does for two numbers: equal ones are not written
