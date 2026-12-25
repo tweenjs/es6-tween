@@ -100,28 +100,37 @@ const getBBox = function (
 };
 
 /**
- * Properties this plugin turns into transform functions. A `Set`, so that
- * names such as `constructor` are not found by inheritance.
+ * Tells whether a property becomes a transform function of this plugin. A
+ * `switch` finds no inherited names, and on every frame costs less than a
+ * table or a `Set`.
+ *
+ * @param p - Property name
+ * @returns `true` for the transform functions
  */
-const transform3dNames: ReadonlySet<string> = new Set([
-  'x',
-  'y',
-  'skew',
-  'scale',
-  'scaleX',
-  'scaleY',
-  'scaleZ',
-  'scale3d',
-  'translate',
-  'skewX',
-  'skewY',
-  'translate3d',
-  'z',
-  'rotate',
-  'rotateX',
-  'rotateY',
-  'rotateZ'
-]);
+const isTransformName = function (p: string): boolean {
+  switch (p) {
+    case 'x':
+    case 'y':
+    case 'skew':
+    case 'scale':
+    case 'scaleX':
+    case 'scaleY':
+    case 'scaleZ':
+    case 'scale3d':
+    case 'translate':
+    case 'skewX':
+    case 'skewY':
+    case 'translate3d':
+    case 'z':
+    case 'rotate':
+    case 'rotateX':
+    case 'rotateY':
+    case 'rotateZ':
+      return true;
+    default:
+      return false;
+  }
+};
 
 /** Rounding factor of translations. */
 const td = 10;
@@ -251,7 +260,7 @@ export const transform: TweenPlugin<TransformState> = {
     let ts = 0;
 
     for (const p in vals) {
-      if (!transform3dNames.has(p)) continue;
+      if (!isTransformName(p)) continue;
 
       if (p === 'rotate') {
         transformString += isSVG
