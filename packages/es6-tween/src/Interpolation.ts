@@ -893,7 +893,7 @@ function forInKeys(record: TweenRecord): string[] {
 
 /**
  * String branch of `Bezier`: joins the tokens of the nearest control point,
- * skipping the first one (legacy `STRING_PROP` slot).
+ * skipping a leading `STRING_PROP` marker.
  *
  * @param v - Control points
  * @param n - Degree of the curve, `v.length - 1`
@@ -904,7 +904,8 @@ function bezierString(v: TweenList, n: number, k: number): string {
   let STRING_BUFFER = '';
   const idx = Math.round(n * k);
   const vCurr = v[idx] as string | TweenList;
-  for (let ks = 1, len = vCurr.length; ks < len; ks++) {
+  const first = vCurr[0] === STRING_PROP ? 1 : 0;
+  for (let ks = first, len = vCurr.length; ks < len; ks++) {
     STRING_BUFFER += vCurr[ks];
   }
   return STRING_BUFFER;

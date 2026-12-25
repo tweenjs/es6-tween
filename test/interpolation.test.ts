@@ -149,10 +149,12 @@ test('Bezier leaves a string untouched when the points are no list', () => {
   assert.equal(Bezier(points, 0.5, 'kept'), 'kept');
 });
 
-test('quirk: Bezier on strings drops the first token', () => {
+test('Bezier on strings keeps the whole nearest point', () => {
   const v = split('rgb(1,2,3)', 'rgb(4,5,6)');
-  assert.equal(Bezier(v, 0.2, 'x'), '1,2,3)');
-  assert.equal(Bezier(v, 0.8, 'x'), '4,5,6)');
+  assert.equal(Bezier(v, 0.2, 'x'), 'rgb(1,2,3)');
+  assert.equal(Bezier(v, 0.8, 'x'), 'rgb(4,5,6)');
+  assert.equal(Bezier(['ab', 'cd'], 0.8, 'x'), 'cd');
+  assert.equal(Bezier([['STRING_PROP', 1, 'px']], 0, 'x'), '1px');
 });
 
 test('Bezier interpolates nested values and leaves the points alone', () => {
