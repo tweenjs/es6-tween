@@ -233,6 +233,56 @@ const isList = (target: Target): target is SelectorList =>
   (target as { nodeType?: unknown }).nodeType === undefined;
 
 /**
+ * A method of a DOM object, safe from clobbering: markup such as
+ * `<input name="getAttribute">` in a form, or `<img name="querySelectorAll">`
+ * in the document, replaces the member with an element.
+ *
+ * @typeParam T - Type of the object
+ * @typeParam K - Name of the method
+ * @param target - Object to read the method of
+ * @param name - Name of the method
+ * @param owner - Global interface that defines the method; looked up only
+ * when needed, so pages without it (tests, server side) keep working
+ * @returns The object's own method, or the interface's when it was replaced
+ */
+const domMethod = function <T extends object, K extends keyof T>(
+  target: T,
+  name: K,
+  owner: 'Element' | 'Document' | 'EventTarget'
+): NonNullable<T[K]> {
+  // Every caller has checked that the object has the method
+  const method = target[name] as NonNullable<T[K]>;
+  if (typeof method === 'function') {
+    return method;
+  }
+  const globals = globalThis as unknown as Record<
+    string,
+    { prototype: Record<K, NonNullable<T[K]>> }
+  >;
+  // Without the interface there is nothing better: the call throws as before
+  return globals[owner]?.prototype[name] ?? method;
+};
+
+/**
+ * The object to read an element's attributes from, also when its
+ * `getAttribute` is clobbered. Checked once per element, not once per read:
+ * the scan visits every element of the page.
+ *
+ * @param element - Element to read
+ * @returns The element itself, unless its `getAttribute` was replaced
+ */
+const attributesOf = function (
+  element: Element
+): Pick<Element, 'getAttribute'> {
+  return typeof element.getAttribute === 'function'
+    ? element
+    : {
+        getAttribute: (name: string): string | null =>
+          domMethod(element, 'getAttribute', 'Element').call(element, name)
+      };
+};
+
+/**
  * Creates the tween of every target and starts it: at once, or when the
  * event fires on its source.
  *
@@ -270,9 +320,13 @@ const runTween = function (
     const source: EventSource | null | undefined =
       originalTarget && !isList(originalTarget) ? originalTarget : null;
     if (attrOn && source && source.addEventListener) {
-      source.addEventListener(attrOn, function () {
-        tween.start();
-      });
+      domMethod(source, 'addEventListener', 'EventTarget').call(
+        source,
+        attrOn,
+        function () {
+          tween.start();
+        }
+      );
     } else if (!attrOn) {
       tween.start();
     }
@@ -296,24 +350,25 @@ const parseAttribute = function <V>(json: string | null): V | null {
  * @param originalTarget - Element of the page
  */
 const parseElement = function (originalTarget: Element): void {
+  const attributes = attributesOf(originalTarget);
   // Parsed in the same order as always, so the same attribute throws
   // first; `anim-on` and `anim-target` are only read for animated elements
   const _from = parseAttribute<TweenValues>(
-    originalTarget.getAttribute(AttrInfo.from)
+    attributes.getAttribute(AttrInfo.from)
   );
   const _to = parseAttribute<TweenValues>(
-    originalTarget.getAttribute(AttrInfo.to)
+    attributes.getAttribute(AttrInfo.to)
   );
   const rawOpts = parseAttribute<RawOptions>(
-    originalTarget.getAttribute(AttrInfo.opts)
+    attributes.getAttribute(AttrInfo.opts)
   );
 
   if (!_from && !_to) {
     return;
   }
 
-  const attrOn = originalTarget.getAttribute(AttrInfo.onEv);
-  const attrTarget = originalTarget.getAttribute(AttrInfo.targ);
+  const attrOn = attributes.getAttribute(AttrInfo.onEv);
+  const attrTarget = attributes.getAttribute(AttrInfo.targ);
   const elem: Target | null = attrTarget
     ? Selector(attrTarget, true)
     : originalTarget;
@@ -345,7 +400,10 @@ export function parseAttributes(): void {
   if (typeof document === 'undefined' || !document.querySelectorAll) {
     return;
   }
-  const allElem = document.querySelectorAll('*');
+  const allElem = domMethod(document, 'querySelectorAll', 'Document').call(
+    document,
+    '*'
+  );
   for (let i = 0, len = allElem.length; i < len; i++) {
     const originalTarget = allElem[i] as Element;
     // The attributes may be user content: one bad element must not stop the
