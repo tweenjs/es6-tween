@@ -492,6 +492,12 @@ const defaultTransformOrder: readonly string[] = newDefaultOrder();
 const COMPLETE_ORDER_BELOW = 15;
 
 /**
+ * Most entries read from an order given by the user. Every frame goes through
+ * all of them, and `{"transformOrder[99999]": "x"}` is a very long list.
+ */
+const MAX_ORDER = 64;
+
+/**
  * Tells whether an order is the default order. Each tween has a copy of its
  * own, exposed as `tween.transformOrder`, so it may have been edited.
  *
@@ -824,10 +830,21 @@ const CSSPlugin: CSSRenderer = {
     const options: RenderOptions = End;
 
     this._style = styleOf(node);
-    const givenOrder = options.transformOrder;
-    const clearProps = options.clearProps;
-    this.roundProps = options.roundProps;
-    const originOption = options.transformOrigin;
+    // Options from JSON can be anything: `{"length": 1e13}` in place of a list
+    // would keep a frame busy for ever, other values throw in every frame
+    const { transformOrder: order, clearProps: cleared, roundProps } = options;
+    const givenOrder = Array.isArray(order)
+      ? order.slice(0, MAX_ORDER)
+      : undefined;
+    const clearProps = Array.isArray(cleared) ? cleared : undefined;
+    this.roundProps =
+      Array.isArray(roundProps) || typeof roundProps === 'string'
+        ? roundProps
+        : undefined;
+    // `0` and `null` are written to the style as they are
+    const { transformOrigin: givenOrigin } = options;
+    const originOption =
+      typeof givenOrigin === 'string' || !givenOrigin ? givenOrigin : undefined;
     const isSVGNode = isSVGElement(node);
     const is3DNode = IS3D && !isSVGNode;
     const obj = Tween.object;
@@ -843,7 +860,7 @@ const CSSPlugin: CSSRenderer = {
           p.push(c);
         }
         return p;
-      }, givenOrder.slice());
+      }, givenOrder);
     } else {
       transformOrder = givenOrder;
     }

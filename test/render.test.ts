@@ -712,3 +712,35 @@ await test('a form field named style does not receive the values', { skip }, () 
   assert.deepEqual(field, { nodeType: 1 });
   assert.ok(writes.includes('innerHTML=<img>'), 'written to the real style');
 });
+
+await test('options that are no lists are ignored', { skip }, () => {
+  const expected = render([['x', 5]], {}, new StubHTML(), 1);
+  for (const bad of [{ length: 1e13 }, {}, 5, true]) {
+    for (const name of ['transformOrder', 'clearProps', 'roundProps']) {
+      assert.deepEqual(
+        render([['x', 5]], { [name]: bad }, new StubHTML(), 1),
+        expected,
+        name
+      );
+    }
+    assert.doesNotThrow(() => prepare([['x', 5]], { transformOrigin: bad }));
+  }
+  // `0` is a length, and `null` clears the style
+  for (const origin of [0, null]) {
+    prepare([['x', 5]], { transformOrigin: origin });
+    assert.deepEqual(writes, [`transformOrigin=${origin}`]);
+  }
+});
+
+await test('a very long transformOrder is cut and stays the callers', { skip }, () => {
+  const order: string[] = [];
+  order[99_999] = 'x';
+  const host = prepare([['x', 5]], { transformOrder: order });
+  assert.ok((host.transformOrder as string[]).length <= 64);
+  assert.equal(order.length, 100_000);
+  // A complete list is copied too: editing the tween leaves it alone
+  const full = Array.from({ length: 16 }, () => 'rotate');
+  const second = prepare([['x', 5]], { transformOrder: full });
+  (second.transformOrder as string[]).push('x');
+  assert.equal(full.length, 16);
+});
