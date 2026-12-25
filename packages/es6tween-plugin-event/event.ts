@@ -70,6 +70,65 @@ const cloneTweenInstance = function (
 };
 
 /**
+ * Attaches the listeners and ties them to the life of the tween: they stay when
+ * it completes, so an entrance animation can set up lasting hover actions. Only
+ * `stop` removes them; running the tween again attaches them again, never twice.
+ * A listener holds its tween, so without `stop` the tween lives as long as the
+ * node.
+ *
+ * @param tween - Tween the plugin was configured on
+ * @param elem - Element that fires the events
+ * @param listeners - Event name and listener pairs
+ */
+const bindListeners = function (
+  tween: AnyTween,
+  elem: Element,
+  listeners: ReadonlyArray<[string, (e: Event) => void]>
+): void {
+  let attached = false;
+  const attach = (on: boolean): void => {
+    if (attached === on) {
+      return;
+    }
+    attached = on;
+    for (const [type, listener] of listeners) {
+      if (on) {
+        elem.addEventListener(type, listener);
+      } else {
+        // Stand-ins of elements may only know how to add
+        elem.removeEventListener?.(type, listener);
+      }
+    }
+  };
+  attach(true);
+
+  // The instance methods are wrapped instead of using `tween.on`: that has a
+  // limited number of slots, and `once` or `off` of the user can mute them
+  const { emit, stop, reassignValues } = tween;
+  tween.emit = function (this: AnyTween, name, arg1, arg2, arg3) {
+    if (name === 'stop') {
+      attach(false);
+    } else if (name === 'start' || name === 'play') {
+      attach(true);
+    }
+    return emit.call(this, name, arg1, arg2, arg3);
+  };
+  tween.stop = function (this: AnyTween) {
+    // A tween that has completed or is paused (every handled event pauses it)
+    // emits no `stop`
+    if (!this._isPlaying) {
+      attach(false);
+    }
+    return stop.call(this);
+  };
+  // Restarts and timeline repeats
+  tween.reassignValues = function (this: AnyTween, time) {
+    attach(true);
+    return reassignValues.call(this, time);
+  };
+};
+
+/**
  * Starts tweens in response to DOM events of the node.
  *
  * @example
@@ -92,7 +151,7 @@ const cloneTweenInstance = function (
  */
 export const event: TweenPlugin<EventState, EventValues> = {
   /**
-   * Attaches one listener per configured event.
+   * Attaches one listener per configured event, until the tween is stopped.
    *
    * @param startEvent - Actions given in the start values
    * @param endEvent - Actions given in the target values
@@ -116,8 +175,9 @@ export const event: TweenPlugin<EventState, EventValues> = {
     const events: EventValues = Object.assign(startEvent || {}, endEvent || {});
     const _obj_ = TweenInstance.object;
     let _self_: AnyTween | undefined;
+    const listeners: Array<[string, (e: Event) => void]> = [];
     for (const p in events) {
-      elem.addEventListener(p, function (e: Event): void {
+      listeners.push([p, function (e: Event): void {
         if (TweenInstance.isPlaying()) {
           TweenInstance.pause();
         }
@@ -143,8 +203,9 @@ export const event: TweenPlugin<EventState, EventValues> = {
             opt
           ).start();
         }
-      });
+      }]);
     }
+    bindListeners(TweenInstance, elem, listeners);
 
     return false;
   },
