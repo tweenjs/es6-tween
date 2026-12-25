@@ -1015,12 +1015,32 @@ const canEnter = (
   (typeof value === 'function' && Object.hasOwn(target, key));
 
 /**
+ * Highest list index a path may reach past the end of a list. Copying and
+ * tweening a list visits every slot, so `{"x[4294967294]": 1}` would otherwise
+ * use up the memory or block the page for minutes.
+ */
+const MAX_INDEX = 100_000;
+
+/**
+ * Tells whether a step of a path would make a list longer than is sensible.
+ *
+ * @param target - Container the step is looked up in
+ * @param key - Step
+ * @returns `true` for the length of a list and for an index far past its end
+ */
+const isOutOfReach = (target: TweenRecord, key: TweenKey): boolean =>
+  Array.isArray(target) &&
+  (key === 'length' ||
+    (Number(key) >= MAX_INDEX && Number(key) >= target.length));
+
+/**
  * Moves the value stored under a dot/bracket notation key to its nested
  * location: `{'a.b': 1}` becomes `{a: {b: 1}}`. Missing containers on the way
  * are created, and so are those hidden by a value that can hold nothing.
  *
  * A key with `__proto__`, `constructor` or `prototype` among its steps is
- * removed together with its value (CWE-1321).
+ * removed together with its value (CWE-1321). So is one that makes a list
+ * longer than {@link MAX_INDEX}, see {@link isOutOfReach}.
  *
  * @param obj - Container holding the key; updated in place
  * @param property - Key in dot/bracket notation, e.g. `"scale.x"` or `"a[0]"`
@@ -1043,6 +1063,9 @@ const propExtract = (obj: TweenContainer, property: string): void => {
   let isIndex = Array.isArray(obj);
   for (let i = 0; i < last; i += 2) {
     const key: TweenKey = isIndex ? Number(props[i]) : props[i]!;
+    if (isOutOfReach(target, key)) {
+      return;
+    }
     isIndex = props[i + 1] === '[';
     let next = target[key];
     if (!canEnter(target, key, next)) {
@@ -1051,7 +1074,10 @@ const propExtract = (obj: TweenContainer, property: string): void => {
     }
     target = bag(next);
   }
-  target[isIndex ? Number(props[last]) : props[last]!] = value;
+  const key: TweenKey = isIndex ? Number(props[last]) : props[last]!;
+  if (!isOutOfReach(target, key)) {
+    target[key] = value;
+  }
 };
 
 /**

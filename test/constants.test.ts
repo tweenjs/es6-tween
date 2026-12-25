@@ -697,3 +697,31 @@ await test('values that contain themselves', () => {
   new Tween(partly).to({ item: { x: 10, parent: { x: 10 } } }, 10).start(0).update(5);
   assert.equal(partly.item.x, 5);
 });
+
+await test('a path cannot make a list endlessly long', () => {
+  const keys = [
+    'x[4294967294]',
+    'x[4294967294].y',
+    'x[0][100000]',
+    'list.length',
+    'list.4294967294'
+  ];
+  for (const key of keys) {
+    const to = SET_NESTED({ list: [1], [key]: 4294967295 }) as TweenRecord;
+    const longest = JSON.stringify(to).length;
+    assert.ok(longest < 100, key);
+    assert.deepEqual(to.list, [1], key);
+  }
+  // Without a list in the target this used to run out of memory
+  const object = { x: 0, y: 0 };
+  new Tween(object).to({ 'x[4294967294]': 1, y: 10 }, 10).start(0).update(5);
+  assert.equal(object.y, 5);
+});
+
+await test('a path still reaches far items of a list', () => {
+  const near = SET_NESTED({ 'x[5000]': 1 }) as unknown as { x: number[] };
+  assert.equal(near.x.length, 5001);
+  const long = { list: Array.from({ length: 100_002 }, () => 0) };
+  const far = SET_NESTED({ ...long, 'list[100001]': 7 });
+  assert.equal(far.list[100_001], 7);
+});
