@@ -1,4 +1,11 @@
-import type { TweenList } from './constants.ts';
+import type {
+  DecomposedString,
+  StringPart,
+  TweenContainer,
+  TweenList,
+  TweenRecord,
+  TweenValue
+} from './constants.ts';
 
 // Internal helpers of the string engine shared by `constants.ts`,
 // `Interpolator.ts` and `Tween.ts`. They live in their own module because
@@ -75,6 +82,458 @@ export const relative = (value: string): number => {
   return sign === 45 ? -amount : amount;
 };
 
+/** Character class of a code unit: whitespace (`\s`). */
+const CLASS_SPACE = 1;
+/** Character class of a code unit: digit. */
+const CLASS_DIGIT = 2;
+/** Character class of a code unit: `+` or `-`. */
+const CLASS_SIGN = 3;
+
+/**
+ * Builds the table behind {@link ASCII_CLASS}.
+ *
+ * @returns Class per code unit `0..127` (`0` for literal text)
+ */
+const buildAsciiClasses = (): Uint8Array => {
+  const table = new Uint8Array(128);
+  for (const c of [9, 10, 11, 12, 13, 32]) {
+    table[c] = CLASS_SPACE;
+  }
+  table.fill(CLASS_DIGIT, 48, 58);
+  table[43] = table[45] = CLASS_SIGN;
+  return table;
+};
+
+/**
+ * Class of every ASCII code unit, so that classifying a character costs one
+ * bounds check and one byte load instead of a chain of comparisons.
+ */
+const ASCII_CLASS: Uint8Array = buildAsciiClasses();
+
+/**
+ * Tells whether a UTF-16 code unit is matched by `\s`
+ * (ECMAScript WhiteSpace and LineTerminator).
+ *
+ * @param c - Code unit
+ * @returns `true` for whitespace
+ */
+const isSpaceCode = (c: number): boolean =>
+  c < 128
+    ? ASCII_CLASS[c] === CLASS_SPACE
+    : c === 0xa0 ||
+      c === 0x1680 ||
+      (c >= 0x2000 && c <= 0x200a) ||
+      c === 0x2028 ||
+      c === 0x2029 ||
+      c === 0x202f ||
+      c === 0x205f ||
+      c === 0x3000 ||
+      c === 0xfeff;
+
+/**
+ * Tells whether a code unit is an ASCII digit (`\d` without the `u` flag).
+ *
+ * @param c - Code unit, `NaN` past the end of the string
+ * @returns `true` for `0`-`9`
+ */
+const isDigitCode = (c: number): boolean => c >= 48 && c <= 57;
+
+/**
+ * Tells whether a code unit is `+` or `-`.
+ *
+ * @param c - Code unit, `NaN` past the end of the string
+ * @returns `true` for a sign
+ */
+const isSignCode = (c: number): boolean => c === 43 || c === 45;
+
+/**
+ * Builds the double nearest to `mant / 10 ** fracDigits`, bit-identical to
+ * converting the decimal text with `+text`: both operands are exact doubles
+ * and IEEE-754 division rounds correctly once, so the result is the
+ * correctly rounded decimal value (Clinger's fast path).
+ *
+ * @param mant - Integer mantissa, below `2 ** 53`
+ * @param fracDigits - Digits after the decimal point, at most 15
+ * @param negative - Whether the number had a `-` sign (`-0` stays `-0`)
+ * @returns The number
+ */
+const exactDecimal = (
+  mant: number,
+  fracDigits: number,
+  negative: boolean
+): number => {
+  const value = fracDigits === 0 ? mant : mant / POW10[fracDigits]!;
+  return negative ? -value : value;
+};
+
+/**
+ * Tells whether the digits of a number start at `p`.
+ *
+ * @param str - String
+ * @param p - Position
+ * @returns `true` for a digit, or a `.` followed by one
+ */
+const startsDigits = (str: string, p: number): boolean => {
+  const c = str.charCodeAt(p);
+  return isDigitCode(c) || (c === 46 && isDigitCode(str.charCodeAt(p + 1)));
+};
+
+/**
+ * Finds the end of the literal text at `p`: the next whitespace, digit, or
+ * sign that belongs to a number. Other signs (`ease-in`, `100% - 5px`) are text.
+ *
+ * Runs of signs and `=` are looked at a fixed number of times, so the time
+ * stays linear on any input.
+ *
+ * @param str - String
+ * @param p - Position to start at
+ * @returns The end of the text; `p` itself when a number starts there
+ */
+const literalEnd = (str: string, p: number): number => {
+  const len = str.length;
+  let q = p;
+  while (q < len) {
+    const c = str.charCodeAt(q);
+    if (c > 127) {
+      if (isSpaceCode(c)) {
+        return q;
+      }
+      q++;
+      continue;
+    }
+    const kind = ASCII_CLASS[c];
+    if (kind === 0) {
+      q++;
+      continue;
+    }
+    if (kind !== CLASS_SIGN) {
+      return q;
+    }
+    let end = q + 1;
+    while (isSignCode(str.charCodeAt(end))) {
+      end++;
+    }
+    if (startsDigits(str, end)) {
+      return q;
+    }
+    if (str.charCodeAt(end) === 61) {
+      // The last sign may open a relative number: `+=5`, `-=-5`
+      let after = end + 1;
+      while (str.charCodeAt(after) === 61) {
+        after++;
+      }
+      let digits = after;
+      while (isSignCode(str.charCodeAt(digits))) {
+        digits++;
+      }
+      if (startsDigits(str, digits)) {
+        return end - 1;
+      }
+      q = after;
+    } else {
+      q = end;
+    }
+  }
+  return q;
+};
+
+/** The only literal text that is a number. */
+const INFINITY = /^[-+]?Infinity$/;
+
+/**
+ * Splits a string into whitespace, literal text and numbers in one
+ * left-to-right pass. No character is lost: joining the tokens gives the
+ * string back, apart from the way its numbers are written.
+ *
+ * A number may have signs, a relative prefix (`+=`, `-=`) and an exponent with
+ * a sign. With more than one sign, or with a prefix, it stays text.
+ *
+ * @param str - String to split
+ * @returns The tokens
+ */
+export const tokenize = (str: string): DecomposedString => {
+  const parts: StringPart[] = [];
+  const len = str.length;
+  let p = 0;
+  while (p < len) {
+    const c = str.charCodeAt(p);
+    let q = p + 1;
+    if (isSpaceCode(c)) {
+      while (q < len && isSpaceCode(str.charCodeAt(q))) {
+        q++;
+      }
+      parts.push(c === 32 && q === p + 1 ? ' ' : str.slice(p, q));
+      p = q;
+      continue;
+    }
+    if (!isDigitCode(c)) {
+      q = literalEnd(str, p);
+      if (q > p) {
+        const text = str.slice(p, q);
+        parts.push(
+          (text.length === 8 || text.length === 9) && INFINITY.test(text)
+            ? +text
+            : text
+        );
+        p = q;
+        continue;
+      }
+    }
+    // Number: ([-+]=+)?([-+]+)?(?:\d+\.?\d*|\.?\d+)(?:[eE][-+]=?\d+)?
+    q = p;
+    let numeric = true;
+    if (isSignCode(c) && str.charCodeAt(p + 1) === 61) {
+      q = p + 2;
+      while (str.charCodeAt(q) === 61) {
+        q++;
+      }
+      numeric = false;
+    }
+    const signStart = q;
+    while (isSignCode(str.charCodeAt(q))) {
+      q++;
+    }
+    if (q - signStart > 1) {
+      numeric = false;
+    }
+    // Digits are accumulated into an integer mantissa on the way, so short
+    // numbers need neither a substring nor a string-to-number conversion.
+    const mantStart = q;
+    let mant = 0;
+    let fracStart = -1;
+    let d = str.charCodeAt(q);
+    if (isDigitCode(d)) {
+      do {
+        mant = mant * 10 + (d - 48);
+        d = str.charCodeAt(++q);
+      } while (isDigitCode(d));
+      if (d === 46) {
+        fracStart = q + 1;
+        d = str.charCodeAt(++q);
+        while (isDigitCode(d)) {
+          mant = mant * 10 + (d - 48);
+          d = str.charCodeAt(++q);
+        }
+      }
+    } else {
+      // A `.` with a digit behind it, or no number would start here
+      fracStart = ++q;
+      d = str.charCodeAt(q);
+      do {
+        mant = mant * 10 + (d - 48);
+        d = str.charCodeAt(++q);
+      } while (isDigitCode(d));
+    }
+    const mantEnd = q;
+    let exact = true;
+    if (d === 69 || d === 101) {
+      const s = str.charCodeAt(q + 1);
+      if (isSignCode(s)) {
+        let e = q + 2;
+        const eq = str.charCodeAt(e) === 61;
+        if (eq) {
+          e++;
+        }
+        if (isDigitCode(str.charCodeAt(e))) {
+          do {
+            e++;
+          } while (isDigitCode(str.charCodeAt(e)));
+          q = e;
+          exact = false;
+          if (eq) {
+            numeric = false;
+          }
+        }
+      }
+    }
+    if (!numeric) {
+      parts.push(str.slice(p, q));
+    } else if (exact && mantEnd - mantStart <= MAX_EXACT_DIGITS) {
+      parts.push(
+        exactDecimal(
+          mant,
+          fracStart < 0 ? 0 : mantEnd - fracStart,
+          str.charCodeAt(signStart) === 45
+        )
+      );
+    } else {
+      parts.push(+str.slice(p, q));
+    }
+    p = q;
+  }
+  const tokens = parts as DecomposedString;
+  tokens.isString = true;
+  return tokens;
+};
+
+/**
+ * Text of a decomposed string.
+ *
+ * @param list - Tokens
+ * @returns The tokens joined, without the legacy marker in front
+ */
+export const joinText = (list: TweenList): string =>
+  (list[0] === 'STRING_PROP' ? list.slice(1) : list).join('');
+
+/**
+ * Tells whether a whole end value is written as a relative amount.
+ *
+ * @param text - End value, e.g. `"+=5"`
+ * @returns `true` when it starts with `+=` or `-=`
+ */
+export const isRelativeText = (text: string): boolean =>
+  isSignCode(text.charCodeAt(0)) && text.charCodeAt(1) === 61;
+
+/**
+ * Tells whether a start number can be interpolated towards a token.
+ *
+ * @param token - Token of the end string
+ * @returns `true` for a number or a relative amount
+ */
+const isTarget = (token: TweenValue): boolean =>
+  typeof token === 'number' ||
+  (typeof token === 'string' && token[1] === '=' && !isNaN(relative(token)));
+
+/**
+ * Makes sure that every start number faces an end number. Strings with the
+ * same layout are used as they are. Otherwise the numbers are paired in the
+ * order they appear in: the text comes from the start string anyway, and a
+ * start number without a partner keeps its value.
+ *
+ * @param from - Tokens of the start string
+ * @param to - Tokens of the end string
+ * @returns `to`, or a new list that fits `from`
+ */
+export const alignTokens = (from: TweenList, to: TweenList): TweenList => {
+  let i = 0;
+  const len = from.length;
+  while (i < len && (typeof from[i] !== 'number' || isTarget(to[i]))) {
+    i++;
+  }
+  if (i === len) {
+    return to;
+  }
+  const targets = to.filter(isTarget);
+  let next = 0;
+  const aligned: TweenList = from.map((token) =>
+    typeof token === 'number' && next < targets.length ? targets[next++] : token
+  );
+  aligned.isString = true;
+  return aligned;
+};
+
+/**
+ * Tells whether a container is a DOM node, which is never copied.
+ *
+ * @param value - Object or array
+ * @returns `true` when it has a `nodeType`
+ */
+const isNode = (value: TweenContainer): boolean =>
+  !Array.isArray(value) && !!value.nodeType;
+
+/** Copies of {@link copyContainer} by the container they were made from. */
+type Copies = Map<TweenContainer, TweenContainer>;
+
+/**
+ * Records that `source` is being copied. The outermost container is only
+ * passed on as `parent`; the map is made one level below it, so the usual
+ * value with a single nesting level does without one.
+ *
+ * @param known - Copies made so far
+ * @param source - Container that holds other containers
+ * @param target - Copy of `source`
+ * @param parent - Container around `source`, if any
+ * @param parentCopy - Copy of `parent`
+ * @returns The copies to look containers up in, if there are any yet
+ */
+const register = (
+  known: Copies | undefined,
+  source: TweenContainer,
+  target: TweenContainer,
+  parent: TweenContainer | undefined,
+  parentCopy: TweenContainer | undefined
+): Copies | undefined => {
+  if (known) {
+    return known.set(source, target);
+  }
+  return parent && parentCopy
+    ? new Map([[parent, parentCopy]]).set(source, target)
+    : undefined;
+};
+
+/**
+ * Copies an object or array with everything in it. Functions and DOM nodes are
+ * shared with the copy, the marker of a decomposed string is kept.
+ *
+ * A key named `__proto__` is left out: `JSON.parse` creates it as an ordinary
+ * key, but assigning it would replace the prototype of the copy.
+ *
+ * @param source - Object or array to copy
+ * @param known - Copies made so far. Only containers that hold other
+ * containers are entered: that ends cycles, and flat values cost nothing
+ * @param nullAsObject - Copy `null` in an object as `{}`, as `deepCopy` always
+ * did
+ * @param parent - Container around `source` while `known` is not needed yet
+ * @param parentCopy - Copy of `parent`
+ * @returns The copy
+ */
+export const copyContainer = (
+  source: TweenContainer,
+  known: Copies | undefined,
+  nullAsObject: boolean,
+  parent?: TweenContainer,
+  parentCopy?: TweenContainer
+): TweenContainer => {
+  // `source` is registered when its first container is found
+  let copies = known;
+  let isKnown = false;
+  if (Array.isArray(source)) {
+    const list: TweenList = ([] as TweenValue[]).concat(source);
+    if (source.isString) {
+      list.isString = true;
+    }
+    for (let i = 0, len = list.length; i < len; i++) {
+      const value = list[i];
+      if (typeof value !== 'object' || value === null || isNode(value)) {
+        continue;
+      }
+      if (!isKnown) {
+        isKnown = true;
+        copies = register(known, source, list, parent, parentCopy);
+      }
+      list[i] =
+        value === source
+          ? list
+          : (copies?.get(value) ??
+            copyContainer(value, copies, nullAsObject, source, list));
+    }
+    return list;
+  }
+  const record: TweenRecord = {};
+  for (const prop in source) {
+    if (prop === '__proto__') {
+      continue;
+    }
+    const value = source[prop];
+    if (typeof value !== 'object' || (value !== null && isNode(value))) {
+      record[prop] = value;
+    } else if (value === null) {
+      record[prop] = nullAsObject ? {} : null;
+    } else {
+      if (!isKnown) {
+        isKnown = true;
+        copies = register(known, source, record, parent, parentCopy);
+      }
+      record[prop] =
+        value === source
+          ? record
+          : (copies?.get(value) ??
+            copyContainer(value, copies, nullAsObject, source, record));
+    }
+  }
+  return record;
+};
+
 /**
  * Tells whether {@link mergeInOnePass} leaves a list exactly as the `splice`
  * loop of {@link mergeTokens} would. It does for extensible lists without
@@ -124,10 +583,7 @@ const mergeInOnePass = (from: TweenList, to: TweenList): void => {
     if (currFrom === currTo && typeof prevFrom === 'string') {
       const prevTo = to[last];
       from[last] = prevFrom + currFrom;
-      to[last] =
-        typeof prevTo === 'number' && typeof currTo === 'number'
-          ? prevTo + currTo
-          : '' + prevTo + currTo;
+      to[last] = '' + prevTo + currTo;
     } else {
       last++;
       if (last !== i) {
@@ -152,8 +608,7 @@ const mergeInOnePass = (from: TweenList, to: TweenList): void => {
 /**
  * Merges neighbouring tokens that do not change into one literal, in place:
  * while `from[i] === to[i]` and `from[i - 1]` is text, the two `from` tokens
- * become `from[i - 1] + from[i]` and the two `to` tokens become their sum
- * (two numbers) or their concatenation.
+ * become `from[i - 1] + from[i]` and so do the two `to` tokens, as text.
  *
  * @param from - Tokens of the start string; updated in place
  * @param to - Tokens of the end string; updated in place
@@ -179,9 +634,7 @@ export const mergeTokens = (
       to.splice(
         i - 1,
         2,
-        typeof prevTo === 'number' && typeof currTo === 'number'
-          ? prevTo + currTo
-          : '' + prevTo + currTo
+        '' + prevTo + currTo
       );
     } else {
       i++;

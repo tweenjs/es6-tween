@@ -24,8 +24,7 @@ describe('Interpolator', () => {
       Interpolator('translate(0px, 0px)', 'translate(10px, 4px)')(0.5),
       'translate(5px, 2px)'
     );
-    // Characters the tokenizer does not know are dropped (known bug)
-    assert.equal(Interpolator('é 1 🚀', 'é 3 🚀')(0.5), ' 2 ');
+    assert.equal(Interpolator('é 1 🚀', 'é 3 🚀')(0.5), 'é 2 🚀');
     assert.equal(Interpolator('', '')(0.5), '');
   });
 
@@ -48,18 +47,24 @@ describe('Interpolator', () => {
     assert.equal(move(0), 'x 20');
   });
 
-  test('a shorter end string gives NaN', () => {
-    assert.equal(Interpolator('1 2', '3')(0.5), '2 NaN');
+  test('a number without a partner keeps its value', () => {
+    assert.equal(Interpolator('1 2', '3')(0.5), '2 2');
+    assert.equal(Interpolator('5 5', 'a5 15')(0.5), '5 10');
   });
 
-  test('a whole relative end value returns undefined (known bug)', () => {
-    assert.equal(Interpolator('10px', '+=5')(0.5), undefined);
+  test('a whole relative end value moves the first number', () => {
+    const move = Interpolator('10px', '+=5');
+    assert.equal(move(0.5), '12.5px');
+    assert.equal(move(1), '15px');
   });
 
-  test('an undefined end value (known bug)', () => {
-    const broken = loose('x', undefined);
-    assert.deepEqual([...(broken(0) as string[])], ['x']);
-    assert.throws(() => broken(0), TypeError);
+  test('a start string with a number or without an end value', () => {
+    assert.equal(loose('10px', 20)(0.5), '15px');
+    for (const end of [undefined, null, true, [1], {}, (): number => 1]) {
+      const still = loose('10px', end);
+      assert.equal(still(0), '10px');
+      assert.equal(still(1), '10px');
+    }
   });
 
   test('arrays reuse one output and leave equal numbers alone', () => {
@@ -73,14 +78,32 @@ describe('Interpolator', () => {
     assert.deepEqual(Interpolator([], [])(0.5), []);
   });
 
-  test('objects, nested values and mutation of the inputs', () => {
+  test('objects and nested values', () => {
     const start = { x: 0, s: '10px', n: { a: 0 }, keep: true };
     const end = { x: 10, s: '20px', n: { a: 4 } };
     const out = Interpolator(start, end)(0.5);
     assert.deepEqual(out, { x: 5, s: '15px', n: { a: 2 }, keep: true });
-    // Nested objects are shared with the start value, strings are tokenised
+    // Nested objects of the output are those of the start value
     assert.equal(out.n, start.n);
-    assert.ok(Array.isArray(start.s));
+    assert.equal(start.s, '10px');
+  });
+
+  test('every frame starts from the start value', () => {
+    const move = Interpolator({ n: { a: 0 }, l: [[0]] }, { n: { a: 4 }, l: [[8]] });
+    move(0.5);
+    move(1);
+    assert.deepEqual(move(0.5), { n: { a: 2 }, l: [[4]] });
+  });
+
+  test('values can be used by several interpolators', () => {
+    const a = { s: '10px 5px' };
+    const b = { s: '20px 5px' };
+    const c = { s: '30px 15px' };
+    const parts = [Interpolator(a, b), Interpolator(b, c), Interpolator(a, c), Interpolator(a, b)];
+    assert.deepEqual(
+      parts.map((part) => part(0.5).s),
+      ['15px 5px', '25px 10px', '20px 10px', '15px 5px']
+    );
   });
 
   test('function end values are called with t on every frame', () => {
@@ -120,12 +143,38 @@ describe('Interpolator', () => {
     assert.equal(({} as Record<string, unknown>)['polluted'], undefined);
   });
 
-  test('cyclic input overflows the stack at creation', () => {
-    const a: Record<string, unknown> = {};
-    const b: Record<string, unknown> = {};
-    a['self'] = a;
-    b['self'] = b;
-    assert.throws(() => Interpolator(a, b), RangeError);
+  test('own __proto__ and built-in names in the data', () => {
+    const before = Reflect.ownKeys(Object.prototype).length;
+    for (const key of ['__proto__', 'constructor', 'toString']) {
+      for (const value of ['["a","b"]', '{"p":1}', '"1px"', '1']) {
+        const start = JSON.parse(`{"${key}":${value},"x":0}`) as object;
+        const end = JSON.parse('{"x":10}') as object;
+        const out = loose(start, end)(0.5) as Record<string, unknown>;
+        assert.equal(out['x'], 5);
+        assert.equal(Reflect.ownKeys(Object.prototype).length, before, key);
+        assert.equal(Object.getPrototypeOf(out), Object.prototype);
+      }
+    }
+    const out = loose(
+      JSON.parse('{"__proto__":{"admin":1},"s":"1px"}'),
+      JSON.parse('{"__proto__":{"admin":3},"s":"3px"}')
+    )(0.5);
+    assert.deepEqual(Reflect.ownKeys(out as object), ['s']);
+  });
+
+  test('cyclic input', () => {
+    const make = (x: number): Record<string, unknown> => {
+      const value: Record<string, unknown> = { x };
+      value['self'] = value;
+      return value;
+    };
+    const out = loose(make(0), make(10));
+    assert.equal((out(0.5) as { x: number }).x, 5);
+    const from: unknown[] = [0];
+    const to: unknown[] = [10];
+    from.push(from);
+    to.push(to);
+    assert.equal((loose(from, to)(0.5) as unknown[])[0], 5);
   });
 });
 

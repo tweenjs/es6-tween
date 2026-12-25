@@ -9,7 +9,14 @@ import {
   type TweenRecord,
   type TweenValue
 } from './constants.ts';
-import { mergeTokens, relative } from './tokens.ts';
+import {
+  alignTokens,
+  copyContainer,
+  isRelativeText,
+  mergeTokens,
+  relative,
+  tokenize
+} from './tokens.ts';
 
 /**
  * Interpolator created by {@link Interpolator}.
@@ -165,38 +172,75 @@ function tokenInterpolator(
 }
 
 /**
- * Frame function of everything else: strings that could not be joined
- * directly. `origin` can change its kind between frames here, so the kind is
- * tested on every frame.
+ * Interpolator of a start string.
  *
- * @param isArray - Whether the start value was a plain array
- * @param origin - First output value
- * @param from - Prepared start value
- * @param to - Prepared end value
+ * @param start - Start string
+ * @param b - End value: a string, the tokens of one, or a number. Anything
+ * else is no end value, so the string stays as it is
  * @returns The frame function
  */
-function genericInterpolator(
-  isArray: boolean,
-  origin: TweenValue,
-  from: TweenValue,
-  to: TweenValue
+function stringInterpolator(
+  start: string,
+  b: TweenValue
 ): InterpolatorFunction<unknown> {
-  return (t: number): unknown => {
-    if (isArray) {
-      const fromList = from as TweenList;
-      for (let i = 0, len = fromList.length; i < len; i++) {
-        recompose(i, origin as TweenContainer, fromList, to as TweenList, t);
-      }
-    } else if (typeof origin === 'object') {
-      const fromRecord = from as TweenRecord;
-      for (const i in fromRecord) {
-        recompose(i, origin as TweenContainer, fromRecord, to as TweenRecord, t);
-      }
-    } else if (typeof origin === 'string') {
-      origin = recompose(0, 0, from, to, t, t, true);
+  const from = decomposeString(start);
+  const end = typeof b === 'number' ? String(b) : b;
+  if (typeof from === 'string') {
+    // Text with `=` in second place is never split; the end value replaces it
+    return (): unknown => end ?? start;
+  }
+  if (typeof end === 'string') {
+    const split = isRelativeText(end) ? tokenize(end) : decomposeString(end);
+    if (typeof split === 'string') {
+      return (): string => start;
     }
-    return origin;
-  };
+    const to = alignTokens(from, split);
+    mergeTokens(from, to, true);
+    return tokenInterpolator(from, to);
+  }
+  if (Array.isArray(end) && end.isString) {
+    const to = alignTokens(from, end);
+    mergeTokens(from, to, to !== end);
+    return tokenInterpolator(from, to);
+  }
+  return (): string => start;
+}
+
+/**
+ * Tells whether start values have to be copied before they are prepared:
+ * strings are replaced by their tokens, and nested objects are both start
+ * value and output, so each frame would start from the result of the last one.
+ *
+ * @param values - Start values
+ * @returns `true` when there is a string or a nested object
+ */
+function needsCopy(values: TweenContainer): boolean {
+  if (Array.isArray(values)) {
+    for (let i = 0, len = values.length; i < len; i++) {
+      if (isMutable(values[i])) {
+        return true;
+      }
+    }
+    return false;
+  }
+  for (const i in values) {
+    if (i === '__proto__' || isMutable(values[i])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Tells whether preparing or rendering would change a start value itself.
+ *
+ * @param value - Start value
+ * @returns `true` for strings, objects and arrays
+ */
+function isMutable(value: TweenValue): boolean {
+  return (
+    typeof value === 'string' || (typeof value === 'object' && value !== null)
+  );
 }
 
 /**
@@ -228,72 +272,50 @@ function Interpolator(
   b: string | object
 ): InterpolatorFunction<unknown> {
   // User objects are viewed as value containers from here on
-  let from = a as TweenValue;
-  let to = b as TweenValue;
-  const isArray = Array.isArray(from) && !from.isString;
-  let origin: TweenValue =
-    typeof from === 'string'
-      ? from
-      : Array.isArray(from) && isArray
-        ? from.slice()
-        : { ...(from as TweenRecord) };
-  if (!isArray && Object.hasOwn(origin as object, '__proto__')) {
-    // `JSON.parse` can create such a key; whoever copies the output with a
-    // plain loop would replace a prototype with it
-    delete (origin as TweenRecord)['__proto__'];
+  const start = a as TweenValue;
+  const to = b as TweenContainer;
+  if (typeof start === 'string') {
+    return stringInterpolator(start, b as TweenValue);
   }
-  if (Array.isArray(from) && isArray) {
+  if (Array.isArray(start) && !start.isString) {
+    const origin: TweenList = start.slice();
+    const from = needsCopy(start)
+      ? (copyContainer(start, undefined, false) as TweenList)
+      : start;
     const toList = to as TweenList;
     // `decompose` has nothing to do for two numbers, so they are skipped
-    // (the former test here was always true and called it for every value)
     for (let i = 0, len = from.length; i < len; i++) {
       const f = from[i];
       const e = toList[i];
       if (typeof f !== 'number' || typeof e !== 'number') {
-        decompose(i, origin as TweenContainer, from, toList);
+        decompose(i, origin, from, toList);
       }
     }
-  } else if (typeof from === 'object' && from !== null) {
-    const fromRecord = from as TweenRecord;
+    return listInterpolator(from, toList, origin);
+  }
+  const origin: TweenRecord = { ...(start as TweenRecord) };
+  let from = start as TweenRecord;
+  if (typeof start === 'object' && start !== null) {
+    if (needsCopy(from)) {
+      from = copyContainer(from, undefined, false) as TweenRecord;
+      if (Object.hasOwn(origin, '__proto__')) {
+        // `JSON.parse` can create such a key; whoever copies the output with a
+        // plain loop would replace a prototype with it
+        delete origin['__proto__'];
+      }
+    }
     const toRecord = to as TweenRecord;
-    for (const i in fromRecord) {
-      const f = fromRecord[i];
+    for (const i in from) {
+      const f = from[i];
       const e = toRecord[i];
       if (typeof f !== 'number' || typeof e !== 'number') {
-        decompose(i, origin as TweenContainer, fromRecord, toRecord);
-      }
-    }
-  } else if (typeof from === 'string') {
-    const fresh = typeof to === 'string';
-    from = decomposeString(from);
-    to = decomposeString(to);
-
-    if (Array.isArray(from) && Array.isArray(to)) {
-      // `from` is always made here from a string, `to` when `fresh` is set
-      mergeTokens(from, to, fresh);
-      // `to` was made here from a string, so `recompose` would always take
-      // its token-joining path: join the tokens directly.
-      if (fresh && from.isString && to.isString) {
-        return tokenInterpolator(from, to);
+        decompose(i, origin, from, toRecord);
       }
     }
   }
   // One closure per kind of value, so a frame does not test the kind again;
   // number pairs, the common case, are interpolated without a call.
-  if (isArray) {
-    return listInterpolator(
-      from as TweenList,
-      to as TweenList,
-      origin as TweenList
-    );
-  } else if (typeof origin === 'object') {
-    return recordInterpolator(
-      from as TweenRecord,
-      to as TweenRecord,
-      origin as TweenRecord
-    );
-  }
-  return genericInterpolator(isArray, origin, from, to);
+  return recordInterpolator(from, to as TweenRecord, origin);
 }
 
 export default Interpolator;

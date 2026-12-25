@@ -1,4 +1,12 @@
-import { mergeTokens, relative } from './tokens.ts';
+import {
+  alignTokens,
+  copyContainer,
+  isRelativeText,
+  joinText,
+  mergeTokens,
+  relative,
+  tokenize
+} from './tokens.ts';
 
 // ---------------------------------------------------------------------------
 // Value model
@@ -30,6 +38,12 @@ export type TweenFunction = (t: number) => TweenValue;
 export interface TweenList extends Array<TweenValue> {
   /** Marks the list as the tokens of a string. */
   isString?: boolean;
+  /**
+   * End tokens that belong to these start tokens. Set by {@link decompose}
+   * when the end value itself cannot hold them: other tweens use the same end
+   * value, or the two strings have their numbers in different places.
+   */
+  end?: TweenList;
 }
 
 /** Keyed map of values (a plain object). */
@@ -122,8 +136,11 @@ export const EVENT_SEEK = 'seek';
 export const STRING_PROP = 'STRING_PROP';
 // Also RegExp's for string tweening
 /**
- * Tokenizer of string values: splits whitespace, literal text and numbers
+ * Pattern of the tokens of a string: whitespace, literal text and numbers
  * (with optional sign, relative prefix and exponent).
+ *
+ * Kept for callers that use it. {@link decomposeString} reads numbers the same
+ * way, but also keeps the characters this pattern does not match.
  */
 export const NUM_REGEX: RegExp =
   /\s+|([A-Za-z?().,{}:""[\]#%]+)|([-+]=+)?([-+]+)?(?:\d+\.?\d*|\.?\d+)(?:[eE][-+]=?\d+)?/g;
@@ -205,9 +222,9 @@ const isBuiltInMethod = (value: TweenValue, key: TweenKey): boolean =>
     value === (Array.prototype as unknown as TweenRecord)[key]);
 
 /**
- * Copies a value: objects are copied recursively, arrays are copied one level
- * deep, primitives, functions and DOM nodes are returned as they are. A key
- * named `__proto__` is left out.
+ * Copies a value with everything in it. Primitives, functions and DOM nodes
+ * are returned as they are. An object that contains itself gives a copy that
+ * contains itself. A key named `__proto__` is left out.
  *
  * @param source - Value to copy
  * @returns The copy
@@ -224,31 +241,16 @@ export function deepCopy(source: TweenValue): TweenValue {
   } else if (source === null) {
     // Legacy behaviour: `null` is copied as an empty object.
     return {};
-  } else if (Array.isArray(source)) {
-    return ([] as TweenValue[]).concat(source);
-  } else if (source.nodeType) {
+  } else if (!Array.isArray(source) && source.nodeType) {
     return source;
   }
-  const target: TweenRecord = {};
-  for (const prop in source) {
-    if (prop !== '__proto__') {
-      target[prop] = deepCopy(source[prop]);
-    }
+  const copy = copyContainer(source, undefined, true);
+  if (Array.isArray(copy) && copy.isString) {
+    // Legacy behaviour: the copy of a decomposed string is a plain list
+    delete copy.isString;
   }
-  return target;
+  return copy;
 }
-
-/**
- * Tells whether a token of a string is literal text rather than a number.
- *
- * @param v - Token produced by {@link NUM_REGEX}
- * @returns `true` for text, whitespace and relative values such as `"+=5"`
- */
-const isNaNForST = (v: string): boolean =>
-  isNaN(+v) ||
-  ((v[0] === '+' || v[0] === '-') && v[1] === '=') ||
-  v === '' ||
-  v === ' ';
 
 /**
  * Tells whether a code unit is an ASCII hex digit, in either case.
@@ -321,257 +323,6 @@ const hexTokens = (str: string): DecomposedString => {
   return parts as DecomposedString;
 };
 
-/** Character class of a code unit: whitespace (`\s`). */
-const CLASS_SPACE = 1;
-/** Character class of a code unit: literal text. */
-const CLASS_WORD = 2;
-
-/**
- * Builds the ASCII character-class table of {@link NUM_REGEX}: whitespace
- * and the literal-text class `[A-Za-z?().,{}:"[\]#%]`.
- *
- * @returns Class per code unit `0..127` (`0` for every other character)
- */
-const buildAsciiClasses = (): Uint8Array => {
-  const table = new Uint8Array(128);
-  for (const c of [9, 10, 11, 12, 13, 32]) {
-    table[c] = CLASS_SPACE;
-  }
-  const word =
-    'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz?().,{}:"[]#%';
-  for (let i = 0; i < word.length; i++) {
-    table[word.charCodeAt(i)] = CLASS_WORD;
-  }
-  return table;
-};
-
-/**
- * Class of every ASCII code unit, so the hot predicates below cost one
- * bounds check and one byte load instead of a chain of comparisons.
- */
-const ASCII_CLASS: Uint8Array = buildAsciiClasses();
-
-/**
- * Tells whether a UTF-16 code unit is matched by `\s` in {@link NUM_REGEX}
- * (ECMAScript WhiteSpace and LineTerminator).
- *
- * @param c - Code unit
- * @returns `true` for whitespace
- */
-const isSpaceCode = (c: number): boolean =>
-  c < 128
-    ? ASCII_CLASS[c] === CLASS_SPACE
-    : c === 0xa0 ||
-      c === 0x1680 ||
-      (c >= 0x2000 && c <= 0x200a) ||
-      c === 0x2028 ||
-      c === 0x2029 ||
-      c === 0x202f ||
-      c === 0x205f ||
-      c === 0x3000 ||
-      c === 0xfeff;
-
-/**
- * Tells whether a code unit belongs to the literal-text class
- * `[A-Za-z?().,{}:"[\]#%]` of {@link NUM_REGEX}.
- *
- * @param c - Code unit
- * @returns `true` for literal-text characters
- */
-const isWordCode = (c: number): boolean =>
-  c < 128 && ASCII_CLASS[c] === CLASS_WORD;
-
-/**
- * Tells whether a code unit is an ASCII digit (`\d` without the `u` flag).
- *
- * @param c - Code unit, `NaN` past the end of the string
- * @returns `true` for `0`-`9`
- */
-const isDigitCode = (c: number): boolean => c >= 48 && c <= 57;
-
-/**
- * Tells whether a code unit is `+` or `-`.
- *
- * @param c - Code unit, `NaN` past the end of the string
- * @returns `true` for a sign
- */
-const isSignCode = (c: number): boolean => c === 43 || c === 45;
-
-/**
- * Longest mantissa text (digits plus an optional `.`) whose integer value is
- * always below `2 ** 53` (at most 15 digits, `< 1e15`), so it is accumulated
- * without rounding.
- */
-const MAX_EXACT_DIGITS = 15;
-
-/**
- * Exactly representable powers of ten, `1e0` to `1e22`.
- */
-const POW10: readonly number[] = [
-  1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13,
-  1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
-];
-
-/**
- * Builds the double nearest to `mant / 10 ** fracDigits`, bit-identical to
- * converting the decimal text with `+text`: both operands are exact doubles
- * and IEEE-754 division rounds correctly once, so the result is the
- * correctly rounded decimal value (Clinger's fast path).
- *
- * @param mant - Integer mantissa, below `2 ** 53`
- * @param fracDigits - Digits after the decimal point, at most 15
- * @param negative - Whether the number had a `-` sign (`-0` stays `-0`)
- * @returns The number
- */
-const exactDecimal = (
-  mant: number,
-  fracDigits: number,
-  negative: boolean
-): number => {
-  const value = fracDigits === 0 ? mant : mant / (POW10[fracDigits] as number);
-  return negative ? -value : value;
-};
-
-/**
- * Splits a string exactly like `str.match(NUM_REGEX)` followed by the
- * text/number classification of {@link isNaNForST}, in one left-to-right
- * pass without regular expressions or intermediate token arrays.
- *
- * Mirrors the alternation order of {@link NUM_REGEX} at every position:
- * whitespace run, literal-text run, then a number with optional relative
- * prefix (`[-+]=+`), sign run and signed exponent. Characters that start
- * none of them are skipped, as `match` does.
- *
- * @param str - String to split; not a hex colour
- * @returns The tokens; the caller sets the `isString` marker
- */
-const tokenize = (str: string): DecomposedString => {
-  const parts: StringPart[] = [];
-  const len = str.length;
-  let p = 0;
-  while (p < len) {
-    const c = str.charCodeAt(p);
-    let q = p + 1;
-    if (isSpaceCode(c)) {
-      while (q < len && isSpaceCode(str.charCodeAt(q))) {
-        q++;
-      }
-      // A lone space stays text; other whitespace runs are numeric (`+'\t'`
-      // is `0`), exactly as the legacy classification decides.
-      parts.push(c === 32 && q === p + 1 ? ' ' : classify(str.slice(p, q)));
-      p = q;
-      continue;
-    }
-    if (isWordCode(c)) {
-      while (q < len && isWordCode(str.charCodeAt(q))) {
-        q++;
-      }
-      const word = str.slice(p, q);
-      // The only literal-text run that converts to a number is `Infinity`.
-      parts.push(word === 'Infinity' ? Infinity : word);
-      p = q;
-      continue;
-    }
-    // Number: ([-+]=+)?([-+]+)?(?:\d+\.?\d*|\.?\d+)(?:[eE][-+]=?\d+)?
-    q = p;
-    let numeric = true;
-    if (isSignCode(c) && str.charCodeAt(p + 1) === 61) {
-      q = p + 2;
-      while (str.charCodeAt(q) === 61) {
-        q++;
-      }
-      numeric = false;
-    }
-    const signStart = q;
-    while (isSignCode(str.charCodeAt(q))) {
-      q++;
-    }
-    if (q - signStart > 1) {
-      numeric = false;
-    }
-    // Digits are accumulated into an integer mantissa on the way, so short
-    // numbers need neither a substring nor a string-to-number conversion.
-    const mantStart = q;
-    let mant = 0;
-    let fracStart = -1;
-    let d = str.charCodeAt(q);
-    if (isDigitCode(d)) {
-      do {
-        mant = mant * 10 + (d - 48);
-        d = str.charCodeAt(++q);
-      } while (isDigitCode(d));
-      if (d === 46) {
-        fracStart = q + 1;
-        d = str.charCodeAt(++q);
-        while (isDigitCode(d)) {
-          mant = mant * 10 + (d - 48);
-          d = str.charCodeAt(++q);
-        }
-      }
-    } else if (d === 46 && isDigitCode(str.charCodeAt(q + 1))) {
-      fracStart = ++q;
-      d = str.charCodeAt(q);
-      do {
-        mant = mant * 10 + (d - 48);
-        d = str.charCodeAt(++q);
-      } while (isDigitCode(d));
-    } else {
-      // No number starts here. None starts at the earlier signs of the run
-      // either, as each would reach this same character, so go on at the last
-      // sign (which may open a relative prefix). Moving on by one character,
-      // as `match` does, takes quadratic time on a long run of signs.
-      p = q - signStart > 1 ? q - 1 : p + 1;
-      continue;
-    }
-    const mantEnd = q;
-    let exact = true;
-    if (d === 69 || d === 101) {
-      const s = str.charCodeAt(q + 1);
-      if (isSignCode(s)) {
-        let e = q + 2;
-        const eq = str.charCodeAt(e) === 61;
-        if (eq) {
-          e++;
-        }
-        if (isDigitCode(str.charCodeAt(e))) {
-          do {
-            e++;
-          } while (isDigitCode(str.charCodeAt(e)));
-          q = e;
-          exact = false;
-          if (eq) {
-            numeric = false;
-          }
-        }
-      }
-    }
-    if (!numeric) {
-      parts.push(str.slice(p, q));
-    } else if (exact && mantEnd - mantStart <= MAX_EXACT_DIGITS) {
-      parts.push(
-        exactDecimal(
-          mant,
-          fracStart < 0 ? 0 : mantEnd - fracStart,
-          str.charCodeAt(signStart) === 45
-        )
-      );
-    } else {
-      parts.push(+str.slice(p, q));
-    }
-    p = q;
-  }
-  return parts as DecomposedString;
-};
-
-/**
- * Converts a token like the legacy tokenizer did: text stays a string,
- * anything that reads as a number becomes one.
- *
- * @param v - Token
- * @returns The token or its numeric value
- */
-const classify = (v: string): StringPart => (isNaNForST(v) ? v : +v);
-
 /**
  * Splits a string into literal and numeric tokens so the numbers can be
  * interpolated. Hex colours are converted to `rgb()` first.
@@ -586,7 +337,7 @@ const classify = (v: string): StringPart => (isNaNForST(v) ? v : +v);
  * import { utils } from 'es6-tween';
  *
  * utils.decomposeString('10px 5%'); // [10, 'px', ' ', 5, '%']
- * utils.decomposeString('#fff'); // ['rgb(', 255, ', ', 255, ', ', 255, ')']
+ * utils.decomposeString('#fff'); // ['rgb(', 255, ',', ' ', 255, ',', ' ', 255, ')']
  * ```
  */
 export function decomposeString(fromValue: string): DecomposedString | string;
@@ -601,16 +352,118 @@ export function decomposeString(fromValue: TweenValue): TweenValue {
   if (fromValue.charAt(1) === '=') {
     return fromValue;
   }
-  const value = isHexColor(fromValue)
-    ? hexTokens(fromValue)
-    : tokenize(fromValue);
+  if (!isHexColor(fromValue)) {
+    return tokenize(fromValue);
+  }
+  const value = hexTokens(fromValue);
   value.isString = true;
   return value;
 }
 
 /**
+ * Prepares one property whose two values are strings, or strings that were
+ * split before.
+ *
+ * Lists that were split before are split again from their text. Their tokens
+ * were merged to fit another partner (two tweens may share one end object),
+ * and that partner may still be in use, so they are left as they are.
+ *
+ * @param prop - Property to prepare
+ * @param fromBag - Container of start values; updated in place
+ * @param toBag - Container of end values; updated in place
+ * @param fromValue - Start string or its tokens
+ * @param toValue - End string or its tokens
+ */
+const prepareStrings = (
+  prop: TweenKey,
+  fromBag: TweenRecord,
+  toBag: TweenRecord,
+  fromValue: string | TweenList,
+  toValue: string | TweenList
+): void => {
+  const isText = typeof toValue === 'string';
+  const start =
+    typeof fromValue === 'string'
+      ? decomposeString(fromValue)
+      : tokenize(joinText(fromValue));
+  const end = !isText
+    ? tokenize(joinText(toValue))
+    : isRelativeText(toValue) && typeof start !== 'string'
+      ? // `'10px'` to `'+=5'`: the amount belongs to the number in the text
+        tokenize(toValue)
+      : decomposeString(toValue);
+  fromBag[prop] = start;
+  if (typeof start === 'string' || typeof end === 'string') {
+    // Text with `=` in second place is never split
+    if (isText) {
+      toBag[prop] = end;
+    }
+    return;
+  }
+  const aligned = alignTokens(start, end);
+  mergeTokens(start, aligned, true);
+  if (isText) {
+    toBag[prop] = end;
+  }
+  if (!isText || aligned !== end) {
+    (start as TweenList).end = aligned;
+  }
+};
+
+/**
+ * Nesting level at which {@link prepare} looks for values that contain
+ * themselves. Real values are far flatter, so they never pay for the search.
+ */
+const CYCLE_CHECK_DEPTH = 100;
+
+/** {@link cutCycles} has run for the current call of {@link decompose} */
+let cyclesCut = false;
+
+/**
+ * Removes the start values that lead back to a pair of containers around
+ * them, so that preparing and rendering the values comes to an end. Nothing is
+ * lost: the pair they lead to is animated already.
+ *
+ * @param from - Container of start values; updated in place
+ * @param to - Container of end values
+ * @param seen - Pairs found so far; `true` while the pair is being walked
+ */
+const cutCycles = (
+  from: TweenContainer,
+  to: TweenContainer,
+  seen: Map<TweenContainer, Map<TweenContainer, boolean>>
+): void => {
+  let partners = seen.get(from);
+  if (!partners) {
+    partners = new Map();
+    seen.set(from, partners);
+  }
+  partners.set(to, true);
+  const fromBag = bag(from);
+  const toBag = bag(to);
+  for (const prop in fromBag) {
+    if (prop === '__proto__') {
+      continue;
+    }
+    const a = fromBag[prop];
+    const b = toBag[prop];
+    if (a === b || !isContainer(a) || !isContainer(b)) {
+      continue;
+    }
+    const state = seen.get(a)?.get(b);
+    if (state) {
+      fromBag[prop] = undefined;
+    } else if (state === undefined) {
+      cutCycles(a, b, seen);
+    }
+  }
+  partners.set(to, false);
+};
+
+/**
  * Prepares `from[prop]` and `to[prop]` for interpolation: strings are split
- * into tokens in place, nested containers are walked recursively.
+ * into tokens in place, nested containers are walked recursively. Strings of
+ * end values that were prepared before, for another tween, stay as they are.
  *
  * @param prop - Property to prepare
  * @param obj - Container that receives the interpolated values
@@ -625,6 +478,31 @@ export function decompose(
   from: TweenContainer,
   to: TweenContainer
 ): unknown {
+  cyclesCut = false;
+  return prepare(prop, obj, from, to, from, to, 0);
+}
+
+/**
+ * Does the work of {@link decompose} on one nesting level.
+ *
+ * @param prop - Property to prepare
+ * @param obj - Container that receives the interpolated values
+ * @param from - Container of start values; updated in place
+ * @param to - Container of end values; updated in place
+ * @param rootFrom - Outermost container of start values
+ * @param rootTo - Outermost container of end values
+ * @param depth - Nesting level, `0` for the outermost containers
+ * @returns See {@link decompose}
+ */
+function prepare(
+  prop: TweenKey,
+  obj: TweenContainer,
+  from: TweenContainer,
+  to: TweenContainer,
+  rootFrom: TweenContainer,
+  rootTo: TweenContainer,
+  depth: number
+): unknown {
   if (typeof prop === 'string' && isUnsafeKey(prop) && leadsOutside(obj, prop)) {
     return false;
   }
@@ -635,26 +513,13 @@ export function decompose(
 
   if (fromValue === toValue) {
     return true;
-  } else if (
-    Array.isArray(fromValue) &&
-    Array.isArray(toValue) &&
-    fromValue.length === toValue.length
-  ) {
-    for (let i = 0, len = toValue.length; i < len; i++) {
-      const a = fromValue[i];
-      const b = toValue[i];
-
-      if (a === b || (typeof a === 'number' && typeof b === 'number')) {
-        continue;
-      } else {
-        decompose(i, bag(obj)[prop] as TweenContainer, fromValue, toValue);
-      }
-    }
   }
-  if (typeof fromValue === 'number' && typeof toValue === 'number') {
-    //
-  } else if (isStringList(fromValue) && isStringList(toValue)) {
-    //
+  if (
+    (typeof fromValue === 'string' || isStringList(fromValue)) &&
+    (typeof toValue === 'string' || isStringList(toValue))
+  ) {
+    prepareStrings(prop, fromBag, toBag, fromValue, toValue);
+    return true;
   } else if (typeof fromValue === 'string' && Array.isArray(toValue)) {
     const fromValue1 = decomposeString(fromValue);
     const toValues = toValue.map((v) => decomposeString(v));
@@ -663,33 +528,22 @@ export function decompose(
     toBag[prop] = toValues;
     return true;
   } else if (typeof fromValue === 'string' || typeof toValue === 'string') {
-    const fromValue1: TweenValue =
-      Array.isArray(fromValue) && fromValue[0] === STRING_PROP
-        ? fromValue
-        : decomposeString(fromValue);
-    const toValue1: TweenValue =
-      Array.isArray(toValue) && toValue[0] === STRING_PROP
-        ? toValue
-        : decomposeString(toValue);
-
-    if (fromValue1 === undefined) {
+    if (fromValue === undefined) {
       return;
     }
-    if (Array.isArray(fromValue1) && Array.isArray(toValue1)) {
-      const fresh = typeof fromValue === 'string' && typeof toValue === 'string';
-      mergeTokens(fromValue1, toValue1, fresh);
-      if (fresh) {
-        fromBag[prop] = fromValue1;
-        toBag[prop] = toValue1;
-        return true;
-      }
+    const fromValue1 = decomposeString(fromValue);
+    const toValue1 = decomposeString(toValue);
+    if (
+      Array.isArray(fromValue1) &&
+      Array.isArray(toValue1) &&
+      fromValue1[0] !== STRING_PROP
+    ) {
+      mergeTokens(fromValue1, toValue1, false);
     }
 
+    // Lists with the legacy marker in front
     if (Array.isArray(fromValue1) && fromValue1[0] === STRING_PROP) {
       fromValue1.shift();
-    }
-    if (Array.isArray(toValue1) && toValue1[0] === STRING_PROP) {
-      toValue1.shift();
     }
 
     fromBag[prop] = fromValue1;
@@ -701,13 +555,22 @@ export function decompose(
     } else if (fromValue === null) {
       return false;
     }
+    if (depth === CYCLE_CHECK_DEPTH && !cyclesCut) {
+      cyclesCut = true;
+      cutCycles(rootFrom, rootTo, new Map());
+    }
     const nested = bag(obj)[prop] as TweenContainer;
     if (Array.isArray(fromValue) && !fromValue.isString) {
-      return fromValue.map((_v, i) => decompose(i, nested, fromValue, toValue));
-    } else {
-      for (const prop2 in toValue) {
-        decompose(prop2, nested, fromValue, toValue);
-      }
+      const toList = bag(toValue);
+      return fromValue.map((a, i) => {
+        const b = toList[i];
+        return typeof a === 'number' && typeof b === 'number'
+          ? a === b
+          : prepare(i, nested, fromValue, toValue, rootFrom, rootTo, depth + 1);
+      });
+    }
+    for (const prop2 in toValue) {
+      prepare(prop2, nested, fromValue, toValue, rootFrom, rootTo, depth + 1);
     }
     return true;
   }
@@ -833,6 +696,23 @@ function recomposeString(
 }
 
 /**
+ * Number that a number is tweened to when its end value is a string.
+ *
+ * @param list - Tokens of the end string, e.g. of `"20px"`
+ * @param fallback - Result for text without a number
+ * @returns The first number in the text
+ */
+const firstNumber = (list: TweenList, fallback: number): number => {
+  for (let i = 0, len = list.length; i < len; i++) {
+    const token = list[i];
+    if (typeof token === 'number') {
+      return token;
+    }
+  }
+  return fallback;
+};
+
+/**
  * Number-to-number step of {@link recompose}, done without the full call:
  * writes `from + (to - from) * t` into `target[key]` and reads it back, as the
  * full call does for its return value (the read is kept because the target
@@ -935,7 +815,7 @@ export function recompose(
     if (isStringList(fromValue) && isStringList(toValue)) {
       const STRING_BUFFER = recomposeString(
         fromValue,
-        toValue,
+        fromValue.end || toValue,
         t,
         originalT
       );
@@ -998,7 +878,10 @@ export function recompose(
       objBag[prop] = fromValue + (toValue - fromValue) * t;
     } else {
       // Legacy behaviour: anything else is coerced to a number
-      objBag[prop] = fromValue + (Number(toValue) - fromValue) * t;
+      const end = isStringList(toValue)
+        ? firstNumber(toValue, fromValue)
+        : Number(toValue);
+      objBag[prop] = fromValue + (end - fromValue) * t;
     }
   } else if (typeof toValue === 'function') {
     objBag[prop] = toValue(t);
