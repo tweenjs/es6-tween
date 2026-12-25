@@ -168,6 +168,8 @@ class Timeline extends Tween<TweenRecord, TimelineEventMap> {
   _id: number;
   _defaultParams: TimelineParams | undefined;
   position: PlaybackPosition;
+  /** A repeat has rewound the tweens: from then on they run forward */
+  declare _rewound: boolean | undefined;
 
   /**
    * Creates an empty timeline.
@@ -581,7 +583,8 @@ class Timeline extends Tween<TweenRecord, TimelineEventMap> {
     }
 
     const timing = time - _startTime;
-    const _timing = _reversed ? _duration - timing : timing;
+    const _timing =
+      _reversed && !this._rewound ? _duration - timing : timing;
 
     let i = 0;
     while (i < _tweens.length) {
@@ -622,10 +625,21 @@ class Timeline extends Tween<TweenRecord, TimelineEventMap> {
           this._startTime = time;
         }
 
+        this._rewound = true;
         i = 0;
         while (i < _tweens.length) {
-          _tweens[i]!.reassignValues(time);
+          const tween = _tweens[i]!;
+          // Time 0 of this cycle, not `time`: tweens are fed the time of the
+          // timeline, not the global one. The rewind also lists the tween in
+          // the global loop, which must not drive it a second time.
+          tween.reassignValues(0);
+          remove(tween);
           i++;
+        }
+        // The first frame of the cycle, as the global loop used to draw it
+        // right after the rewind: matters for tweens due at time 0
+        for (let k = 0; k < _tweens.length; k++) {
+          _tweens[k]!.update(0);
         }
 
         return true;
@@ -635,6 +649,19 @@ class Timeline extends Tween<TweenRecord, TimelineEventMap> {
 
         remove(this);
         this._isPlaying = false;
+
+        // After a repeat, tweens that outlast the timeline (see `add` for how
+        // its duration is computed) still finish, on the global clock
+        if (this._rewound) {
+          for (let k = 0; k < _tweens.length; k++) {
+            const tween = _tweens[k]!;
+            if (tween._isPlaying) {
+              tween._startTime += this._startTime;
+              tween._prevTime = time;
+              add(tween);
+            }
+          }
+        }
 
         return false;
       }

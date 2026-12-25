@@ -8,7 +8,8 @@ import {
   Timeline,
   Tween,
   getAll,
-  removeAll
+  removeAll,
+  update
 } from '../packages/es6-tween/src/index.ts';
 import PlaybackPosition from '../packages/es6-tween/src/PlaybackPosition.ts';
 
@@ -189,7 +190,7 @@ describe('Timeline', () => {
     assert.deepEqual(calls, [10, 20]);
   });
 
-  it('rewinds on repeat and leaves the children in the global list', () => {
+  it('moves the tweens again after a repeat and does not list them', () => {
     const tl = new Timeline({ startTime: 0 });
     const a = make(100);
     const b = make(100);
@@ -198,18 +199,16 @@ describe('Timeline', () => {
     tl.update(200);
     assert.deepEqual([a.obj.x, b.obj.x], [0, 0]);
     assert.equal(tl._startTime, 200);
-    assert.deepEqual(getAll(), [tl, a.tween, b.tween]);
-    // quirk: the children now start at absolute times (200, 300) while the
-    // timeline passes them its own time, so they do not move again
-    assert.deepEqual([a.tween._startTime, b.tween._startTime], [200, 300]);
+    assert.deepEqual(getAll(), [tl]);
+    assert.deepEqual([a.tween._startTime, b.tween._startTime], [0, 100]);
     tl.update(250);
-    assert.deepEqual([a.obj.x, b.obj.x], [0, 0]);
+    assert.deepEqual([a.obj.x, b.obj.x], [50, 0]);
     tl.update(400);
     assert.equal(tl.update(400), true);
     assert.equal(tl._isPlaying, false);
   });
 
-  it('runs backwards after a yoyo repeat', () => {
+  it('runs its clock backwards and its tweens forward after a yoyo', () => {
     const tl = new Timeline({ startTime: 0 });
     const a = make(100);
     tl.add(a.tween).repeat(1).yoyo(true).start(0);
@@ -217,9 +216,9 @@ describe('Timeline', () => {
     assert.equal(tl._reversed, true);
     tl.update(125);
     assert.equal(tl.elapsed, 0.75);
-    // quirk: the rewound child starts at 100 on a clock that reads 75
-    assert.equal(a.tween._startTime, 100);
-    assert.equal(a.obj.x, 0);
+    // quirk: the tweens replay forward, as the global loop always showed them
+    assert.equal(a.tween._startTime, 0);
+    assert.equal(a.obj.x, 25);
   });
 
   it('seeks by progress and drives a nested timeline', () => {
@@ -274,5 +273,40 @@ describe('Timeline', () => {
     assert.equal(tl.update(1100), false);
     assert.equal(a.obj.x, 100);
     assert.equal(new Timeline().position.parseLabel('afterInit'), 0);
+  });
+
+  it('lets a tween that outlasts a repeated timeline finish', () => {
+    const tl = new Timeline({ startTime: 0 });
+    const a = make(100);
+    const b = make(100);
+    tl.add(a.tween, 0).add(b.tween, 0).repeat(1).start(0);
+    b.tween.delay(0).easing((k) => k);
+    tl._tweens[1]!._duration = 160;
+    for (let t = 0; t <= 300; t += 20) {
+      update(t);
+    }
+    assert.equal(b.obj.x, 100);
+    assert.deepEqual(getAll(), []);
+  });
+
+  it('gives the same values from tl.update and from the global loop', () => {
+    for (const yoyo of [false, true]) {
+      const run = (step: (tl: Timeline, t: number) => void): number[] => {
+        removeAll();
+        const a = make(100);
+        const b = make(100);
+        const tl = new Timeline({ startTime: 0 });
+        tl.add(a.tween).add(b.tween).repeat(2).yoyo(yoyo).start(0);
+        const seen: number[] = [];
+        for (let t = 0; t <= 700; t += 25) {
+          step(tl, t);
+          seen.push(a.obj.x, b.obj.x);
+        }
+        return seen;
+      };
+      const manual = run((tl, t) => tl.update(t));
+      assert.deepEqual(run((_tl, t) => update(t)), manual);
+      assert.deepEqual(manual.slice(18, 24), [25, 0, 50, 0, 75, 0]);
+    }
   });
 });
