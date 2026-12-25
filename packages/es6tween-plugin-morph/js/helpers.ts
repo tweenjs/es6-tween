@@ -99,6 +99,21 @@ export const _propTypes: Record<string, AttributeSet> = {
   }
 };
 
+/** Geometry attributes that are `0` when a node does not have them. */
+const zeroByDefault: ReadonlySet<string> = new Set([
+  'x',
+  'y',
+  'width',
+  'height',
+  'cx',
+  'cy',
+  'r',
+  'x1',
+  'y1',
+  'x2',
+  'y2'
+]);
+
 /**
  * Reads an attribute or style value, as a number where numeric.
  *
@@ -140,6 +155,8 @@ export const getProps = (
       const attr = node.getAttribute(p);
       if (attr) {
         _attr[p] = numeric(attr);
+      } else if (zeroByDefault.has(p)) {
+        _attr[p] = 0;
       }
     }
     if (_style) {

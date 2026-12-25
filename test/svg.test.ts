@@ -339,6 +339,16 @@ await test('morph reads numbers with very many digits', { skip }, () => {
   assert.deepEqual(frame(0), ['path d=M0,0L0.1111111111111111,7L5,5']);
 });
 
+await test('morph reads missing coordinates as zero', { skip }, () => {
+  // Valid SVG; every frame used to be 'MNaN,NaN...'
+  const box = new SVGElement('rect', { width: '10', height: '10' });
+  const frame = tween('morph', new SVGPathElement('path'), box, bigger);
+  assert.deepEqual(frame(0), ['path d=M0,0L10,0L10,10L0,10L0,0']);
+  const dot = new SVGElement('circle', { r: '10' });
+  const round = tween('morph', new SVGPathElement('path'), square, dot);
+  assert.doesNotMatch((round(1) as [string])[0], /NaN/);
+});
+
 await test('draw writes the dash offset and array', { skip }, () => {
   const frame = tween(
     'draw',
