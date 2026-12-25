@@ -296,3 +296,44 @@ await test('three cannot replace a vector prototype', { skip }, () => {
   assert.equal(Object.getPrototypeOf(mesh.position), Object.prototype);
   assert.equal(mesh.position.x, 0.5);
 });
+
+await test('keyframe positions may have a decimal point', { skip }, () => {
+  const run = (frames: object, times: number[]): unknown[] => {
+    const node = { x: 0 };
+    const tween = new Tween(node).to({ keyframe: frames }, 100).start(0);
+    return times.map((time) => {
+      tween.update(time);
+      assert.deepEqual(Object.keys(node), ['x']);
+      return node.x;
+    });
+  };
+  const half = { '0.5': { x: 10 }, '1': { x: 40 } };
+  assert.deepEqual(run(half, [25, 50, 75]), [5, 10, 25]);
+  // The same keyframes a second time: the core has rewritten the object
+  assert.deepEqual(run(half, [25, 50, 75]), [5, 10, 25]);
+  const percent = { '.5': { x: 10 }, '99.5%': { x: 0 }, '100%': { x: 1 } };
+  assert.deepEqual(run(percent, [50, 100]), [10, 1]);
+  const times = { '0.05sec': { x: 10 }, '100%': { x: 0 } };
+  assert.deepEqual(run(times, [25, 50, 75]), [5, 10, 5]);
+  assert.deepEqual(run({ '50.0ms': { x: 10 }, '100%': { x: 0 } }, [25]), [5]);
+});
+
+await test('keyframe keeps nested objects under numeric names', { skip }, () => {
+  const node = [{ a: 0 }, { a: 0 }];
+  new Tween({ list: node, 0: { a: 0 } })
+    .to({ keyframe: { '100%': { 0: { a: 10 } } } }, 100)
+    .start(0)
+    .update(50);
+  const object = [{ a: 0 }];
+  new Tween(object)
+    .to({ keyframe: { '1': { 0: { a: 10 } } } }, 100)
+    .start(0)
+    .update(50);
+  assert.equal(object[0]!.a, 5);
+});
+
+await test('an empty keyframe needs no object to tween', { skip }, () => {
+  const tween = new Tween({}).to({ keyframe: { '0.5': {} } }, 100);
+  Object.assign(tween, { object: undefined });
+  assert.doesNotThrow(() => tween.start(0).update(50));
+});

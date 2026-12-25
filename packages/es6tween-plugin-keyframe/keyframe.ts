@@ -52,6 +52,18 @@ const isUnsafeKey = (key: string): boolean =>
   key === '__proto__' || key === 'constructor' || key === 'prototype';
 
 /**
+ * @param value - Any value
+ * @returns `true` for an object made by `{}` or without a prototype
+ */
+const isPlainObject = (value: unknown): value is Record<string, unknown> => {
+  if (value === null || typeof value !== 'object') {
+    return false;
+  }
+  const proto: unknown = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+};
+
+/**
  * Copies plain objects and arrays, because `Interpolator` writes decomposed
  * values into what it is given. Other values are shared. Keys that could reach
  * a prototype are dropped.
@@ -80,6 +92,61 @@ const copyValue = (value: unknown, depth: number): unknown => {
     }
   }
   return copy;
+};
+
+/** What the core leaves of a position after its decimal point. */
+const POSITION_TAIL = /^\d+(?:%|ms|sec)?$/;
+
+/** What the core leaves of a position before its decimal point. */
+const POSITION_HEAD = /^\d*$/;
+
+/**
+ * Puts back positions with a decimal point. Before `init` runs the core reads
+ * `.` in a key as a path, so `'33.3%'` arrives as `{ 33: { '3%': … } }`.
+ * Such a part is told apart from a property by its value, a plain object, at
+ * a name under which the tweened object holds no object.
+ *
+ * @param keyFrame - Keyframes as the core left them; not changed
+ * @param object - Object being tweened, if there is one
+ * @returns `keyFrame` itself when nothing was split, else a repaired copy
+ */
+const joinPositions = (
+  keyFrame: Keyframes,
+  object: Record<string, unknown> | null | undefined
+): Keyframes => {
+  let joined: Keyframes | undefined;
+  for (const head in keyFrame) {
+    const values = keyFrame[head];
+    if (!POSITION_HEAD.test(head) || !isPlainObject(values)) {
+      continue;
+    }
+    let rest: KeyframeValues | undefined;
+    for (const tail in values) {
+      const value = values[tail];
+      if (
+        !POSITION_TAIL.test(tail) ||
+        !isPlainObject(value) ||
+        typeof object?.[tail] === 'object'
+      ) {
+        continue;
+      }
+      // A null prototype: nothing is inherited under a position
+      joined ??= Object.assign(Object.create(null) as Keyframes, keyFrame);
+      // The copy leaves out keys that could reach a prototype
+      rest ??= copyValue(values, 0) as KeyframeValues;
+      delete rest[tail];
+      joined[head + '.' + tail] = value as KeyframeValues;
+    }
+    if (rest && joined) {
+      // Keyframes at the position before the point keep their own values
+      if (Object.keys(rest).length) {
+        joined[head] = rest;
+      } else {
+        delete joined[head];
+      }
+    }
+  }
+  return joined || keyFrame;
 };
 
 /**
@@ -114,7 +181,10 @@ export const keyframe: TweenPlugin<KeyframeState, Keyframes> = {
    */
   init(startKeyFrame: Keyframes | undefined, endKeyFrame: Keyframes): void {
     const TweenInstance = this;
-    const keyFrame: Keyframes = endKeyFrame || startKeyFrame;
+    const keyFrame = joinPositions(
+      endKeyFrame || startKeyFrame,
+      TweenInstance.object
+    );
     const keyframePositions: number[] = [];
     const keyframeValues: KeyframeValues[] = [];
     const keyframeEasings: EasingFunction[] = [];
