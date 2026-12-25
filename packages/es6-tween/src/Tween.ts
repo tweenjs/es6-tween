@@ -593,7 +593,8 @@ class Tween<
     if (!slots) {
       return this;
     }
-    for (let i = 0; i < _maxListener; i++) {
+    // There is nothing to remove past the end of the list
+    for (let i = 0; i < _maxListener && i < slots.length; i++) {
       if (slots[i] === callback) {
         slots[i] = null;
       }
@@ -615,14 +616,20 @@ class Tween<
    * ```
    */
   emit(event: string, arg1?: unknown, arg2?: unknown, arg3?: unknown): this {
-    const { _maxListener } = this;
-    const slots = this._listeners.get(event);
+    const { _maxListener, _listeners } = this;
+    // Most tweens have no listeners at all
+    if (_listeners.size === 0) {
+      return this;
+    }
+    const slots = _listeners.get(event);
 
     // Legacy behaviour: nothing fires once the first slot is empty
     if (!slots || !slots[0]) {
       return this;
     }
-    for (let i = 0; i < _maxListener; i++) {
+    // The slots past the end of the list are empty: stop there. The length is
+    // read on every step, so listeners added while emitting still fire.
+    for (let i = 0; i < _maxListener && i < slots.length; i++) {
       const listener = slots[i];
       if (listener) {
         listener.call(this, arg1, arg2, arg3);
