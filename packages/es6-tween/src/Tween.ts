@@ -932,7 +932,8 @@ class Tween<
                 decompose(property, object, _valuesStart, _valuesEnd);
               }
             }
-          } else {
+          } else if (typeof start !== 'number' || typeof end !== 'number') {
+            // Two numbers need no preparation
             decompose(property, object, _valuesStart, _valuesEnd);
           }
         }

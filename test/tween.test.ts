@@ -156,3 +156,21 @@ describe('relative end values', () => {
     assert.equal(object.a, 'left 20px 3.25em');
   });
 });
+
+describe('preparation of values', () => {
+  test('number pairs are left alone, mixed pairs are prepared', () => {
+    const object: Record<string, unknown> = { n: 1, same: 3, s: '1px', m: 2 };
+    const end: Record<string, unknown> = { n: 5, same: 3, s: '5px', m: '6px' };
+    const tween = new Tween(object).to(end, 100).start(0);
+    tween.update(0);
+    // `same` has equal ends: nothing to tween
+    assert.deepEqual(Object.keys(tween._valuesStart), ['n', 's', 'm']);
+    assert.equal((tween._valuesStart as Record<string, unknown>)['n'], 1);
+    assert.equal(end['n'], 5);
+    assert.ok(Array.isArray(end['s']));
+    tween.update(50);
+    assert.equal(object['n'], 3);
+    assert.equal(object['s'], '3px');
+    assert.equal(object['same'], 3);
+  });
+});
