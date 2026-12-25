@@ -73,35 +73,34 @@ function Selector(
     return document.querySelector ? document.querySelector(selector) : null;
   }
 
-  const isGlobalScope =
-    (typeof window !== 'undefined' && selector === window) ||
-    (typeof document !== 'undefined' && selector === document);
-
   // From here on the input is trusted to be a node or a list of nodes: the
   // library never inspects more than `nodeType`.
   const node: TweenNode = selector;
   const list: TweenNode[] | null = Array.isArray(selector) ? selector : null;
+  const nodeType = list ? undefined : node.nodeType;
+
+  // A single node resolves to itself whether or not it is the global scope, so
+  // return before asking: `typeof window` where no `window` exists (Bun, server
+  // side) costs far more than the rest of this function.
+  if (nodeType) {
+    return collection ? [node] : node;
+  }
+
+  // Asked on every call, not once at load: a DOM may be installed later.
+  const isGlobalScope =
+    (typeof window !== 'undefined' && selector === window) ||
+    (typeof document !== 'undefined' && selector === document);
 
   if (collection) {
     return isGlobalScope
       ? [node]
       : list
         ? list
-        : node.nodeType
-          ? [node]
-          : allowRaw
-            ? (selector as SelectorList)
-            : [];
-  }
-  return isGlobalScope
-    ? node
-    : list
-      ? list[0]
-      : node.nodeType
-        ? node
         : allowRaw
-          ? node
-          : null;
+          ? (selector as SelectorList)
+          : [];
+  }
+  return isGlobalScope ? node : list ? list[0] : allowRaw ? node : null;
 }
 
 export default Selector;
