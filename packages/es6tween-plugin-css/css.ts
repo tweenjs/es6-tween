@@ -54,6 +54,23 @@ const skippedNames: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Reads the inline style of an element.
+ *
+ * In a form the fields hide its own members: `<form><fieldset name="style">`
+ * makes `form.style` that field, and a tween of `innerHTML` would then write
+ * markup into the page. The style is read from the class of the element there.
+ *
+ * @param node - Element to read from
+ * @returns Its style, never another element
+ */
+const styleOf = function (node: HTMLElement | SVGElement): CSSStyleDeclaration {
+  const { style } = node;
+  return (style as { nodeType?: unknown } | undefined)?.nodeType === undefined
+    ? style
+    : (Reflect.get(HTMLElement.prototype, 'style', node) as CSSStyleDeclaration);
+};
+
+/**
  * Writes every tweened property of the object to the element's style.
  * Activated by a `css` key in the target values.
  *
@@ -76,7 +93,7 @@ export const css: TweenPlugin<CssState> = {
     if (!this.node) {
       return false;
     }
-    this.style = this.node.style;
+    this.style = styleOf(this.node);
     this.obj = this.object;
     return undefined;
   },

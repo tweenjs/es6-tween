@@ -637,6 +637,23 @@ const filterProp = _prefix('filter');
 const transformOriginProp = _prefix('transformOrigin');
 
 /**
+ * Reads the inline style of an element.
+ *
+ * In a form the fields hide its own members: `<form><fieldset name="style">`
+ * makes `form.style` that field, and a tween of `innerHTML` would then write
+ * markup into the page. The style is read from the class of the element there.
+ *
+ * @param node - Element to read from
+ * @returns Its style, never another element
+ */
+const styleOf = function (node: HTMLElement | SVGElement): CSSStyleDeclaration {
+  const { style } = node;
+  return (style as { nodeType?: unknown } | undefined)?.nodeType === undefined
+    ? style
+    : (Reflect.get(HTMLElement.prototype, 'style', node) as CSSStyleDeclaration);
+};
+
+/**
  * Writes the `transform-origin` style of a node.
  *
  * @param node - Element being rendered
@@ -646,7 +663,7 @@ const writeOriginStyle = function (
   node: HTMLElement | SVGElement,
   origin: string
 ): void {
-  const style: StyleBag = node.style as CSSStyleDeclaration & StyleBag;
+  const style: StyleBag = styleOf(node) as CSSStyleDeclaration & StyleBag;
   style[transformOriginProp] = origin;
 };
 
@@ -806,7 +823,7 @@ const CSSPlugin: CSSRenderer = {
     const End = props(endValues);
     const options: RenderOptions = End;
 
-    this._style = node.style;
+    this._style = styleOf(node);
     const givenOrder = options.transformOrder;
     const clearProps = options.clearProps;
     this.roundProps = options.roundProps;
@@ -862,7 +879,7 @@ const CSSPlugin: CSSRenderer = {
       writeOriginStyle(node, origin);
     }
 
-    const style: StyleBag = node.style as CSSStyleDeclaration & StyleBag;
+    const style: StyleBag = styleOf(node) as CSSStyleDeclaration & StyleBag;
 
     for (const prop in obj) {
       const prefProp = _prefix(prop);
@@ -884,7 +901,7 @@ const CSSPlugin: CSSRenderer = {
       }
     }
     for (const prop of StaticProperty) {
-      if (!(prop in node.style)) {
+      if (!(prop in style)) {
         continue;
       }
       if (Start[prop] !== undefined) {

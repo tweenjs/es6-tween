@@ -686,3 +686,29 @@ await test('Render: registered renderer draws a tween', { skip }, () => {
     'transform=translate3d(25px,0px,0px) '
   ]);
 });
+
+await test('a form field named style does not receive the values', { skip }, () => {
+  // `<form><fieldset name="style">`: the field hides the style of the form
+  const style = createStyle();
+  class Form extends StubElement {}
+  const form = new Form();
+  const field = { nodeType: 1 } as Values;
+  form.style = field;
+  const globals = globalThis as Record<string, unknown>;
+  const before = globals.HTMLElement;
+  globals.HTMLElement = class {
+    get style(): Values {
+      return style;
+    }
+  };
+  try {
+    writes.length = 0;
+    const host: Host = { node: form, object: { innerHTML: '<img>', x: 1 } };
+    loaded!.renderer.init.call(host, host.object, {}, {});
+    loaded!.renderer.update.call(host, host.object, 1);
+  } finally {
+    globals.HTMLElement = before;
+  }
+  assert.deepEqual(field, { nodeType: 1 });
+  assert.ok(writes.includes('innerHTML=<img>'), 'written to the real style');
+});

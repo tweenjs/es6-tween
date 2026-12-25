@@ -204,3 +204,24 @@ await test('typer options without text keep the text', { skip }, () => {
     assert.equal(node.innerHTML, last, JSON.stringify([start, end]));
   }
 });
+
+await test('css does not write to a form field named style', { skip }, () => {
+  // `<form><fieldset name="style">`: the field hides the style of the form
+  const field = { nodeType: 1 };
+  const style = {};
+  const before = globals.HTMLElement;
+  globals.HTMLElement = class {
+    get style(): object {
+      return style;
+    }
+  };
+  try {
+    const state = { node: { style: field }, object: { innerHTML: '<img>' } };
+    call(css.init, state);
+    call(css.update, state);
+  } finally {
+    globals.HTMLElement = before;
+  }
+  assert.deepEqual(field, { nodeType: 1 });
+  assert.deepEqual(style, { innerHTML: '<img>' });
+});
