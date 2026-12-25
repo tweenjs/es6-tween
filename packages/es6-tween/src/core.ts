@@ -136,8 +136,61 @@ const now: () => number = (function (): () => number {
 // (c) 2019 @dalisoft and es6-tween contributors, MIT license
 // ---------------------------------------------------------------------------
 
-/** Every ticker driven by {@link update}, in insertion order. */
+/**
+ * Every ticker driven by {@link update}, in insertion order. Until
+ * {@link _shared} is set, a removed ticker leaves a {@link HOLE} behind, so
+ * that removing does not move everything after it.
+ */
 const _tweens: Ticker[] = [];
+/** Stands in {@link _tweens} for a removed ticker. Never visible outside. */
+const HOLE: Ticker = { update: () => undefined };
+/** Number of {@link HOLE}s in {@link _tweens}. */
+let _holes = 0;
+/**
+ * {@link getAll} has handed the live list out. Its holder may change it at any
+ * time without the scheduler noticing, so from then on the list itself is the
+ * only truth: it has no {@link HOLE}s and no index.
+ */
+let _shared = false;
+/**
+ * Number of slots from which {@link _slots} is kept. Scanning a shorter list
+ * costs no more than maintaining the index.
+ */
+const INDEX_MIN = 1024;
+/** {@link _slots} is in use. */
+let _indexed = false;
+/** While {@link _indexed}: slot of every listed ticker. Empty otherwise. */
+const _slots: Map<Ticker, number> = new Map();
+/** Changes whenever the scheduler adds or removes a ticker. */
+let _changes = 0;
+
+/** Where a running {@link update} is in the list. */
+interface Frame {
+  /** Slot to look at next */
+  next: number;
+  /** Slot after the last ticker that was listed when the frame began */
+  end: number;
+  /** Number of tickers before `end` */
+  count: number;
+  /** Tickers removed before `next` since the running ticker was called */
+  gone: number;
+  /** Tickers added minus tickers removed since the running ticker was called */
+  net: number;
+  /** The update that called the ticker that called this update */
+  outer: Frame | undefined;
+}
+
+/** The innermost running {@link update}. */
+let _frame: Frame | undefined;
+/** Reused for every {@link update} that is not called by a ticker. */
+const _outermost: Frame = {
+  next: 0,
+  end: 0,
+  count: 0,
+  gone: 0,
+  net: 0,
+  outer: undefined
+};
 /** The frame loop is scheduled. */
 let isStarted = false;
 /** Schedule the frame loop automatically, see {@link autoPlay}. */
@@ -184,6 +237,131 @@ const _requestTick = (): void => {
 };
 
 /**
+ * Counts the tickers before a slot.
+ *
+ * @param slot - Slot to stop at
+ * @returns Number of slots before it that are not a {@link HOLE}
+ */
+const _countBefore = (slot: number): number => {
+  let count = 0;
+  for (let i = 0; i < slot; i++) {
+    if (_tweens[i] !== HOLE) {
+      count++;
+    }
+  }
+  return count;
+};
+
+/** Moves the tickers over the {@link HOLE}s, keeping their order. */
+const _compact = (): void => {
+  for (let frame = _frame; frame; frame = frame.outer) {
+    frame.next = _countBefore(frame.next);
+    frame.end = _countBefore(frame.end);
+  }
+  let to = 0;
+  for (let from = 0; from < _tweens.length; from++) {
+    // `from < _tweens.length` guarantees the slot is filled
+    const tween = _tweens[from]!;
+    if (tween !== HOLE) {
+      if (_indexed) {
+        _slots.set(tween, to);
+      }
+      _tweens[to++] = tween;
+    }
+  }
+  _tweens.length = to;
+  _holes = 0;
+  // Well below INDEX_MIN, so a list around that length does not flip-flop
+  if (_indexed && to < INDEX_MIN / 2) {
+    _slots.clear();
+    _indexed = false;
+  }
+};
+
+/**
+ * Finds a ticker in the list.
+ *
+ * @param tween - Ticker to look for
+ * @returns Its slot in {@link _tweens}, `-1` when it is not listed
+ */
+const _slotOf = (tween: Ticker): number => {
+  if (!_indexed) {
+    return _tweens.indexOf(tween);
+  }
+  const slot = _slots.get(tween);
+  // The comparison matters for NaN only: a Map finds it, `indexOf` never does
+  return slot !== undefined && _tweens[slot] === tween ? slot : -1;
+};
+
+/**
+ * Takes a ticker out of the list, if it is there, and tells every running
+ * update.
+ *
+ * @param tween - Ticker to take out
+ */
+const _drop = (tween: Ticker): void => {
+  const slot = _slotOf(tween);
+  if (slot === -1) {
+    return;
+  }
+  // Number of places by which the tickers after it move
+  let shift = 0;
+  if (_shared) {
+    _tweens.splice(slot, 1);
+    shift = 1;
+  } else {
+    _tweens[slot] = HOLE;
+    _holes++;
+    if (_indexed) {
+      _slots.delete(tween);
+    }
+  }
+  _changes++;
+  for (let frame = _frame; frame; frame = frame.outer) {
+    frame.net--;
+    if (slot < frame.next) {
+      frame.gone++;
+      frame.next -= shift;
+    }
+    if (slot < frame.end) {
+      frame.count--;
+      frame.end -= shift;
+    }
+  }
+  // As many removals paid for this as there are tickers to move
+  if (_holes > _tweens.length - _holes) {
+    _compact();
+  }
+};
+
+/**
+ * Appends a ticker that is not in the list.
+ *
+ * @param tween - Ticker to append
+ * @returns New number of listed tickers
+ */
+const _append = (tween: Ticker): number => {
+  const length = _tweens.push(tween);
+  if (_indexed) {
+    _slots.set(tween, length - 1);
+  } else if (length >= INDEX_MIN && !_shared) {
+    _indexed = true;
+    for (let i = 0; i < length; i++) {
+      // `i < length` guarantees the slot is filled
+      const listed = _tweens[i]!;
+      if (listed !== HOLE) {
+        _slots.set(listed, i);
+      }
+    }
+  }
+  _changes++;
+  for (let frame = _frame; frame; frame = frame.outer) {
+    frame.net++;
+  }
+  return length - _holes;
+};
+
+/**
  * Adds a tween to the update loop. A tween that is already in the list is
  * moved to its end. Starts the frame loop when `autoPlay` is on.
  *
@@ -197,13 +375,8 @@ const _requestTick = (): void => {
  * ```
  */
 const add = (tween: Ticker): void => {
-  const i = _tweens.indexOf(tween);
-
-  if (i > -1) {
-    _tweens.splice(i, 1);
-  }
-
-  _tweens.push(tween);
+  _drop(tween);
+  _append(tween);
 
   emptyFrame = 0;
 
@@ -226,7 +399,7 @@ const add = (tween: Ticker): void => {
  * ```
  */
 const onTick = (fn: (time: number, preserve?: boolean) => unknown): number =>
-  _tweens.push({ update: fn });
+  _append({ update: fn });
 
 /**
  * Sets after how many empty frames the update loop stops itself.
@@ -265,6 +438,10 @@ const ToggleLagSmoothing = (_state: boolean = true): void => {
 /**
  * Returns the live list of tweens driven by the update loop.
  *
+ * From the first call on the scheduler has to expect changes to the list from
+ * outside and stops using its index: starting and stopping thousands of tweens
+ * is slower then. Prefer {@link has} to look a tween up.
+ *
  * @returns Every ticker in the list; do not mutate it
  * @example
  * ```ts
@@ -273,7 +450,15 @@ const ToggleLagSmoothing = (_state: boolean = true): void => {
  * console.log(getAll().length);
  * ```
  */
-const getAll = (): Ticker[] => _tweens;
+const getAll = (): Ticker[] => {
+  if (!_shared) {
+    _shared = true;
+    _slots.clear();
+    _indexed = false;
+    _compact();
+  }
+  return _tweens;
+};
 
 /**
  * Runs the update loop automatically on every animation frame.
@@ -301,7 +486,16 @@ const autoPlay = (state: boolean): void => {
  * ```
  */
 const removeAll = (): void => {
+  for (let frame = _frame; frame; frame = frame.outer) {
+    frame.gone += _countBefore(frame.next);
+    frame.net -= _tweens.length - _holes;
+    frame.next = frame.end = frame.count = 0;
+  }
   _tweens.length = 0;
+  _holes = 0;
+  _slots.clear();
+  _indexed = false;
+  _changes++;
   cancelAnimationFrame(_tick);
   isStarted = false;
 };
@@ -320,6 +514,9 @@ const removeAll = (): void => {
  * ```
  */
 const get = <T extends Ticker>(tween: T): T | null => {
+  if (_indexed) {
+    return _slotOf(tween) === -1 ? null : tween;
+  }
   for (let i = 0; i < _tweens.length; i++) {
     if (tween === _tweens[i]) {
       return tween;
@@ -358,13 +555,95 @@ const has = (tween: Ticker): boolean => {
  * ```
  */
 const remove = (tween: Ticker): void => {
-  const i = _tweens.indexOf(tween);
-  if (i !== -1) {
-    _tweens.splice(i, 1);
-  }
+  _drop(tween);
   if (_tweens.length === 0) {
     cancelAnimationFrame(_tick);
     isStarted = false;
+  }
+};
+
+/**
+ * The loop of {@link update}.
+ *
+ * Every ticker that is listed when the frame begins is updated once, in order,
+ * unless it is removed before its turn. Tickers added meanwhile follow in the
+ * same frame. There has to be a limit to that, or two finished tweens that
+ * start each other would never let the frame end: when a ticker of the second
+ * group makes room for another one, the last one in the list waits for the next
+ * frame. So does the only one left when the first group ends.
+ *
+ * This is one loop for short and long lists on purpose. With a loop of its own
+ * for long lists, that loop was never optimised well by Bun.
+ *
+ * @param frame - Position in the list, kept up to date by {@link _drop}
+ * @param time - Current time in milliseconds
+ * @param preserve - Keep finished tweens in the list
+ */
+const _run = (
+  frame: Frame,
+  time: number,
+  preserve: boolean | undefined
+): void => {
+  let changes = _changes;
+  let length = _tweens.length;
+  // Number of listed tickers
+  let live = frame.count;
+  // Same as `frame.next` while the loop itself is running
+  let slot = 0;
+  // Number of holes before `slot`
+  let holes = 0;
+  // Number of tickers at the end of the list that wait for the next frame
+  let waiting = 0;
+  // Number of tickers of the first group, before the last change
+  let first = live;
+  // Slot to stop at, if there are no more holes before it
+  let stop = live;
+  while (slot < stop) {
+    // As many tickers as there are slots up to `stop` are left, so this is filled
+    const tween = _tweens[slot++]!;
+    if (tween === HOLE) {
+      holes++;
+      stop++;
+      continue;
+    }
+    frame.next = slot;
+    tween.update(time, preserve);
+
+    if (changes !== _changes || length !== _tweens.length) {
+      const before = live;
+      // Place of the running ticker, counted like the loop always did: a place
+      // given up by one ticker and taken by another is used up.
+      let place = slot - holes - 1 + waiting;
+      const isFirst = slot - holes <= first;
+      changes = _changes;
+      length = _tweens.length;
+      live = length - _holes;
+      if (live >= before) {
+        place++;
+      }
+
+      // Tickers left before `frame.next`
+      let done = slot - holes - frame.gone;
+      const unseen = live - before - frame.net;
+      if (unseen < 0 && done > 0) {
+        // Someone shortened the list from `getAll`. Where is unknown; most
+        // likely the running ticker took itself out: keep the same index.
+        done--;
+        frame.next--;
+        frame.count += unseen;
+        frame.end += unseen;
+      }
+      frame.gone = frame.net = 0;
+
+      first = frame.count;
+      waiting =
+        done < first || (isFirst && place < live)
+          ? 0
+          : Math.max(0, place - done);
+      slot = frame.next;
+      holes = slot - done;
+      stop = live - waiting + holes;
+    }
   }
 };
 
@@ -401,22 +680,23 @@ const update = (time: number = now(), preserve?: boolean): boolean => {
     _requestTick();
   }
 
-  if (!_tweens.length) {
+  const count = _tweens.length - _holes;
+  if (count === 0) {
     emptyFrame++;
+    return true;
   }
 
-  let i = 0;
-  let length = _tweens.length;
-  while (i < length) {
-    // `i < length` guarantees the slot is filled
-    _tweens[i++]!.update(time, preserve);
-
-    if (length > _tweens.length) {
-      // The tween has been removed, keep same index
-      i--;
-    }
-
-    length = _tweens.length;
+  const frame: Frame = _frame
+    ? { ..._outermost, outer: _frame }
+    : _outermost;
+  frame.next = frame.gone = frame.net = 0;
+  frame.end = _tweens.length;
+  frame.count = count;
+  _frame = frame;
+  try {
+    _run(frame, time, preserve);
+  } finally {
+    _frame = frame.outer;
   }
 
   return true;

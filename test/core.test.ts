@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 
 import type * as Core from '../packages/es6-tween/src/core.ts';
 import type { FrameCallback } from '../packages/es6-tween/src/shim.ts';
@@ -166,28 +168,33 @@ for (const size of SIZES) {
       );
       assert.deepEqual(await run((core, t) => core.remove(t[t2]!)), range(0, size));
       assert.deepEqual(await run((core, t) => core.remove(t[t0]!)), range(0, size));
-      // The cursor steps back one place whenever the list got shorter. The next
-      // three are bugs of long standing, pinned so that a fix is deliberate:
-      // removing a later ticker updates the running one twice,
+      // Whatever is removed or moved, all others run exactly once. The running
+      // ticker used to run twice when it removed a later one,
       assert.deepEqual(await run((core, t) => core.remove(t[t3]!)), [
         ...range(0, 3),
-        '2',
         ...range(4, size)
       ]);
-      // removing two earlier ones skips the next one,
+      // and the next one was skipped when it removed two earlier ones,
       assert.deepEqual(
         await run((core, t) => {
           core.remove(t[t0]!);
           core.remove(t[t1]!);
         }),
-        [...range(0, 3), ...range(4, size)]
+        range(0, size)
       );
-      // and so does moving itself to the end, where it runs again.
+      // moved itself to the end, where it runs again,
       assert.deepEqual(await run((core, t) => core.add(t[t2]!)), [
-        ...range(0, 3),
-        ...range(4, size),
+        ...range(0, size),
         '2'
       ]);
+      // or made room for another one, as chained tweens do.
+      assert.deepEqual(
+        await run((core, t) => {
+          core.remove(t[t2]!);
+          core.add({ update: () => t[t2]!.update(1) });
+        }),
+        [...range(0, size), '2']
+      );
       assert.deepEqual(await run((core) => core.removeAll()), range(0, 3));
       // The list may be asked for in the middle of a frame
       assert.deepEqual(
@@ -198,6 +205,11 @@ for (const size of SIZES) {
         }),
         [...range(0, 3), ...range(4, size)]
       );
+      // or changed by its holder, which the scheduler can only guess at
+      assert.deepEqual(
+        await run((core) => core.getAll().splice(2, 1)),
+        range(0, size)
+      );
       // An update inside an update visits all, then the outer one goes on
       assert.deepEqual(
         await run((core, t) => {
@@ -205,6 +217,67 @@ for (const size of SIZES) {
           core.remove(t[t2]!);
         }),
         [...range(0, 3), ...range(0, size), ...range(3, size)]
+      );
+      // and what the inner one removes does not upset the outer one
+      assert.deepEqual(
+        await run((core, t) => {
+          core.remove(t[t0]!);
+          core.add({
+            update: () => {
+              core.remove(t[t1]!);
+              core.remove(t[t3]!);
+            }
+          });
+          core.update(2);
+        }),
+        [...range(0, 3), ...range(1, size), ...range(4, size)]
+      );
+    });
+
+    await test(`tickers that restart each other end the frame (${label})`, async () => {
+      const core = await start();
+      const order: string[] = [];
+      const tickers: NamedTicker[] = makeTickers(size, order, {
+        // `0` and `1` take turns, `2` restarts itself
+        0: () => {
+          core.remove(tickers[0]!);
+          core.add(tickers[1]!);
+        },
+        1: () => {
+          core.remove(tickers[1]!);
+          core.add(tickers[0]!);
+        },
+        2: () => core.add(tickers[2]!)
+      });
+      core.add(tickers[0]!);
+      core.update(1);
+      assert.deepEqual(order, ['0']);
+      core.update(2);
+      assert.deepEqual(order, ['0', '1']);
+
+      // The last ticker may start several: none of them is skipped
+      core.removeAll();
+      order.length = 0;
+      const last: Core.Ticker = {
+        update: () => {
+          core.remove(last);
+          core.add(tickers[3]!);
+          core.add(tickers[4]!);
+        }
+      };
+      core.add(last);
+      core.update(3);
+      assert.deepEqual(order, ['3', '4']);
+      core.removeAll();
+
+      for (const ticker of tickers) core.add(ticker);
+      order.length = 0;
+      core.update(3);
+      assert.ok(order.length < size + 5, `${order.length} updates`);
+      // Nobody else had to wait
+      assert.deepEqual(
+        order.filter((name) => Number(name) > 2),
+        range(3, size)
       );
     });
 
@@ -393,6 +466,29 @@ await test('now is a millisecond clock that never goes back', async () => {
   const start = now();
   assert.equal(typeof start, 'number');
   assert.ok(now() >= start);
+});
+
+await test('Removed tickers are not kept in memory', async (t) => {
+  setFlagsFromString('--expose-gc');
+  const collect = runInNewContext('gc') as (() => void) | undefined;
+  if (typeof collect !== 'function') return t.skip('no access to the collector');
+  const core = await load();
+  for (const count of [100, 5000]) {
+    const refs: Array<WeakRef<Core.Ticker>> = [];
+    // In a function of its own, so that no variable keeps the last one
+    ((): void => {
+      const tickers = makeTickers(count, []);
+      for (const ticker of tickers) core.add(ticker);
+      // Not all: an emptied list would prove less
+      for (const ticker of tickers.slice(0, -40)) {
+        core.remove(ticker);
+        refs.push(new WeakRef(ticker));
+      }
+    })();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    collect();
+    assert.equal(refs.filter((ref) => ref.deref()).length, 0);
+  }
 });
 
 await test('Plugins starts empty and keeps what is registered', async () => {
