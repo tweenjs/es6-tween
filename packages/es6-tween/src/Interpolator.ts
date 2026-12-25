@@ -13,7 +13,9 @@ import {
   copyValue,
   isColorChannel,
   isRelativeText,
+  keepSpelling,
   mergeTokens,
+  paddedNumbers,
   relative,
   shallowCopy,
   tokenize
@@ -163,6 +165,7 @@ function stringInterpolator(
   start: string,
   b: TweenValue
 ): InterpolatorFunction<unknown> {
+  const padded = paddedNumbers;
   const from = decomposeString(start);
   const end = typeof b === 'number' ? String(b) : b;
   if (typeof from === 'string') {
@@ -175,6 +178,9 @@ function stringInterpolator(
       return (): string => start;
     }
     const to = alignTokens(from, split);
+    if (paddedNumbers !== padded) {
+      keepSpelling(start, end, from, to, to !== split);
+    }
     mergeTokens(from, to, true);
     return tokenInterpolator(from, to);
   }

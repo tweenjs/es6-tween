@@ -266,6 +266,13 @@ const literalEnd = (str: string, p: number): number => {
 const INFINITY = /^[-+]?Infinity$/;
 
 /**
+ * How many zero-padded numbers, such as `007`, {@link tokenize} has read. A
+ * number token cannot hold its spelling, so callers that see this grow hand
+ * their tokens to {@link keepSpelling}.
+ */
+export let paddedNumbers = 0;
+
+/**
  * Splits a string into whitespace, literal text and numbers in one
  * left-to-right pass. No character is lost: joining the tokens gives the
  * string back, apart from the way its numbers are written.
@@ -274,9 +281,13 @@ const INFINITY = /^[-+]?Infinity$/;
  * a sign. With more than one sign, or with a prefix, it stays text.
  *
  * @param str - String to split
+ * @param spelled - Keep zero-padded numbers as text
  * @returns The tokens
  */
-export const tokenize = (str: string): DecomposedString => {
+export const tokenize = (
+  str: string,
+  spelled = false
+): DecomposedString => {
   const parts: StringPart[] = [];
   const len = str.length;
   let p = 0;
@@ -328,6 +339,11 @@ export const tokenize = (str: string): DecomposedString => {
     let fracStart = -1;
     let d = str.charCodeAt(q);
     if (isDigitCode(d)) {
+      // 48 is `0`: a zero in front of another digit
+      if (d === 48 && isDigitCode(str.charCodeAt(q + 1))) {
+        paddedNumbers++;
+        numeric &&= !spelled;
+      }
       do {
         mant = mant * 10 + (d - 48);
         d = str.charCodeAt(++q);
@@ -389,6 +405,39 @@ export const tokenize = (str: string): DecomposedString => {
   const tokens = parts as DecomposedString;
   tokens.isString = true;
   return tokens;
+};
+
+/**
+ * Keeps zero-padded numbers that do not change as they were written, so that
+ * `img007` and `#00ff00` in a longer text survive. Numbers that change are
+ * left as numbers.
+ *
+ * @param startText - Text of the start value
+ * @param endText - Text of the end value
+ * @param from - Unmerged tokens of the start value; updated in place
+ * @param to - Tokens of the end value that face them; updated in place
+ * @param aligned - `to` was rebuilt by {@link alignTokens}
+ */
+export const keepSpelling = (
+  startText: string,
+  endText: string,
+  from: TweenList,
+  to: TweenList,
+  aligned: boolean
+): void => {
+  const starts = tokenize(startText, true);
+  const ends = tokenize(endText, true);
+  for (let i = 0, len = from.length; i < len; i++) {
+    const text = starts[i];
+    if (
+      typeof text === 'string' &&
+      typeof from[i] === 'number' &&
+      from[i] === to[i] &&
+      (aligned || ends[i] === text)
+    ) {
+      from[i] = to[i] = text;
+    }
+  }
 };
 
 /**

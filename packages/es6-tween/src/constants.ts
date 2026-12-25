@@ -4,7 +4,9 @@ import {
   isColorChannel,
   isRelativeText,
   joinText,
+  keepSpelling,
   mergeTokens,
+  paddedNumbers,
   readProperty,
   relative,
   tokenize
@@ -389,6 +391,7 @@ const prepareStrings = (
   toValue: string | TweenList
 ): void => {
   const isText = typeof toValue === 'string';
+  const padded = paddedNumbers;
   const start =
     typeof fromValue === 'string'
       ? decomposeString(fromValue)
@@ -408,6 +411,15 @@ const prepareStrings = (
     return;
   }
   const aligned = alignTokens(start, end);
+  if (paddedNumbers !== padded) {
+    keepSpelling(
+      typeof fromValue === 'string' ? fromValue : joinText(fromValue),
+      isText ? toValue : joinText(toValue),
+      start as TweenList,
+      aligned,
+      aligned !== end
+    );
+  }
   mergeTokens(start, aligned, true);
   if (isText) {
     toBag[prop] = end;
