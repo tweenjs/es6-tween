@@ -27,7 +27,7 @@
   "scripts": {
     "build": "bun run ../../scripts/build.ts es6tween-tool-createui",
     "typecheck": "tsc -p ../..",
-    "prepublishOnly": "bun run build"
+    "prepublishOnly": "bun run build --clean"
   },
   "keywords": [
     "ui",

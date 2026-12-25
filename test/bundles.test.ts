@@ -115,6 +115,19 @@ await test('Physics bundle defines working easings', { skip }, () => {
   assert.equal(defaults, 300);
 });
 
+await test('Every package is published from a clean build', () => {
+  for (const dir of readdirSync(packages)) {
+    const manifest = JSON.parse(
+      readFileSync(path.join(packages, dir, 'package.json'), 'utf8')
+    ) as { scripts: Record<string, string> };
+    assert.equal(
+      manifest.scripts['prepublishOnly'],
+      'bun run build --clean',
+      dir
+    );
+  }
+});
+
 await test('ES modules of the core load in Node.js', { skip }, async () => {
   const dist = path.join(packages, 'es6-tween/dist/index.js');
   const { Tween, update, Easing } = (await import(

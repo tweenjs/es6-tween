@@ -9,8 +9,13 @@
  *   a minified IIFE made with `Bun.build` (the core also gets the readable
  *   `bundled/Tween.js`)
  *
+ * `--clean` first deletes the compile cache and the generated bundle
+ * directories: what is published then comes from the sources alone, never
+ * from a stale or edited cached file. `prepublishOnly` uses it.
+ *
  * @example
  * ```sh
+ * bun run scripts/build.ts --clean         # every package, from scratch
  * bun run scripts/build.ts                 # every package
  * bun run scripts/build.ts es6-tween       # only the named packages
  * ```
@@ -330,8 +335,31 @@ async function writeBundles(pkg: Package): Promise<string[]> {
   return written;
 }
 
-const packages = await readPackages(process.argv.slice(2));
+/**
+ * Deletes what an earlier build left and `writeDist` would not replace: the
+ * compile cache, and the bundle directory of a package (published whole).
+ *
+ * @param packages - Packages about to be built
+ */
+async function clean(packages: Package[]): Promise<void> {
+  const stale = [compiledRoot];
+  for (const pkg of packages) {
+    const dir = pkg.cdn ? path.dirname(pkg.cdn) : '.';
+    if (dir !== '.') {
+      stale.push(path.join(pkg.root, dir));
+    }
+  }
+  await Promise.all(
+    stale.map((dir) => rm(dir, { recursive: true, force: true }))
+  );
+}
+
+const args = process.argv.slice(2);
+const packages = await readPackages(args.filter((arg) => arg !== '--clean'));
 await rm(buildRoot, { recursive: true, force: true });
+if (args.includes('--clean')) {
+  await clean(packages);
+}
 await compile(packages);
 // Packages are independent: their files are written concurrently, so the
 // waits on the file system and on the bundler's threads overlap

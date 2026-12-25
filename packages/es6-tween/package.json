@@ -34,7 +34,7 @@
     "build": "bun run ../../scripts/build.ts es6-tween",
     "typecheck": "tsc -p ../..",
     "test": "node --test test.ts",
-    "prepublishOnly": "bun run build"
+    "prepublishOnly": "bun run build --clean"
   },
   "repository": {
     "type": "git",
