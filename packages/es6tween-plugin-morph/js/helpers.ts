@@ -125,6 +125,22 @@ const numeric = (value: string): string | number =>
   isNaN(+value) ? value : +value;
 
 /**
+ * Gives a group the presentation values all its children have: the group is
+ * drawn as one path, which can only have one of each.
+ *
+ * @param target - Values of the group; its own ones stay
+ * @param styles - Values of each child
+ */
+const addSharedStyle = (target: StyleValues, styles: StyleValues[]): void => {
+  for (const p in style) {
+    const value = styles[0]?.[p];
+    if (value !== undefined && styles.every((child) => child[p] === value)) {
+      target[p] = value;
+    }
+  }
+};
+
+/**
  * Reads the shape description of a node.
  *
  * @param node - Node to read
@@ -142,8 +158,29 @@ export const getProps = (
   a?: MainAttributes
 ): ShapeProps => {
   const _attr: ShapeProps = { elem: node, type };
+  if (_style) {
+    const nodeStyle = (node as Element & ElementCSSInlineStyle)
+      .style as CSSStyleDeclaration & Record<string, unknown>;
+    for (const p in style) {
+      const attr = nodeStyle[p] || node.getAttribute(p);
+      if (attr) {
+        _style[p] = numeric(String(attr));
+      }
+    }
+  }
+  if (a) {
+    for (const p in mainAttr) {
+      const attr = node.getAttribute(p);
+      if (attr) {
+        a[p] = attr;
+      }
+    }
+  }
   if (type === 'g') {
-    const children = Array.from(node.children);
+    // A `<title>` or `<text>` has no outline
+    const children = Array.from(node.children).filter((child) =>
+      Object.hasOwn(_propTypes, child.tagName.toLowerCase())
+    );
     const styles: StyleValues[] = children.map(() => ({}));
     const childAttrs: MainAttributes[] = children.map(() => ({}));
     _attr.styles = styles;
@@ -151,6 +188,9 @@ export const getProps = (
     _attr.shapes = children.map((p, i) =>
       nodeFetch(p, styles[i], childAttrs[i])
     );
+    if (_style) {
+      addSharedStyle(_style, styles);
+    }
   } else {
     for (const p in attrs) {
       const attr = node.getAttribute(p);
@@ -158,24 +198,6 @@ export const getProps = (
         _attr[p] = numeric(attr);
       } else if (zeroByDefault.has(p)) {
         _attr[p] = 0;
-      }
-    }
-    if (_style) {
-      const nodeStyle = (node as Element & ElementCSSInlineStyle)
-        .style as CSSStyleDeclaration & Record<string, unknown>;
-      for (const p in style) {
-        const attr = nodeStyle[p] || node.getAttribute(p);
-        if (attr) {
-          _style[p] = numeric(String(attr));
-        }
-      }
-    }
-    if (a) {
-      for (const p in mainAttr) {
-        const attr = node.getAttribute(p);
-        if (attr) {
-          a[p] = attr;
-        }
       }
     }
   }
@@ -327,16 +349,11 @@ const isUsableCurve = (
  * formulas cannot handle, so this has to run before anything else of
  * `points.js`.
  *
- * @param points - Points of the outline, or one list per child of a group;
- * changed in place
+ * @param points - Points of the outline; changed in place
  */
-const straightenBadCurves = (points: Array<Point | Point[]>): void => {
+const straightenBadCurves = (points: Point[]): void => {
   let previous: Point | undefined;
   for (const point of points) {
-    if (Array.isArray(point)) {
-      straightenBadCurves(point);
-      continue;
-    }
     if (point.curve && !isUsableCurve(point.curve, previous, point)) {
       delete point.curve;
     }
@@ -346,14 +363,14 @@ const straightenBadCurves = (points: Array<Point | Point[]>): void => {
 
 /**
  * Reads the points of a shape. Every arc in them can be converted to curves.
+ * The outline of a group is that of all its children, one after the other.
  *
  * @param shape - Shape to read
  * @returns The points
  */
 export const safePoints = (shape: ShapeType): Point[] => {
   if (shape?.type === 'g' && Array.isArray(shape.shapes)) {
-    // As `toPoints`: a list per child, which its declaration does not tell
-    return shape.shapes.map(safePoints) as unknown as Point[];
+    return shape.shapes.flatMap(safePoints);
   }
   let points: Point[];
   if (shape?.type === 'path' && typeof shape.d === 'string') {
@@ -723,8 +740,8 @@ export interface BoundOutlines {
  * @returns The outlines and the factor they were scaled by
  */
 export const boundOutlines = (from: Point[], to: Point[]): BoundOutlines => {
-  // `approximate` has no effect on single outlines, nor on groups
-  if (isSingle(from, to) || Array.isArray(from[0]) || Array.isArray(to[0])) {
+  // `approximate` has no effect on single outlines
+  if (isSingle(from, to)) {
     return { from, to, scale: 1 };
   }
   const a = measureOutline(from);

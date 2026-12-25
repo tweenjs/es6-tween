@@ -405,6 +405,49 @@ const firstAndLast = (from: unknown, to: unknown): [string, string] => {
   return [draw(0), draw(1)];
 };
 
+/**
+ * The lines and curves of path data that have a length, in both directions,
+ * so that outlines can be compared that start elsewhere or are split.
+ *
+ * @param d - Path data of `M`, `L` and `C`
+ * @returns `x,y x,y` for the ends of each
+ */
+const drawnLines = (d: string): Set<string> => {
+  const lines = new Set<string>();
+  let last = '';
+  for (const [part] of d.matchAll(/[MLC][^MLC]*/g)) {
+    const point = part.slice(1).split(',').slice(-2).join();
+    if (!part.startsWith('M') && point !== last) {
+      lines.add([last, point].sort().join(' '));
+    }
+    last = point;
+  }
+  return lines;
+};
+
+await test('morph reads groups', { skip }, () => {
+  const rect = (x: string, fill: string): Element =>
+    new SVGElement('rect', { x, width: '10', height: '10', fill });
+  const group = new SVGElement('g', { id: 'a' });
+  group.children = [rect('0', 'red'), new SVGElement('title'), rect('20', 'red')];
+  const lines = [
+    ...drawnLines(square),
+    '20,0 30,0', '30,0 30,10', '20,10 30,10', '20,0 20,10'
+  ];
+  assert.deepEqual(firstAndLast(group, bigger).map(drawnLines)[0], new Set(lines));
+  assert.deepEqual(firstAndLast(bigger, group).map(drawnLines)[1], new Set(lines));
+  // A tweened group is replaced by one path, in the colour of its children
+  const parent = new SVGElement('svg');
+  group.parentNode = parent;
+  writes();
+  const frame = tween('morph', group, undefined, bigger);
+  assert.deepEqual(
+    writes().map((write) => write.slice(0, 9)),
+    ['path id=a', 'path d=M0', 'replace g']
+  );
+  assert.deepEqual(frame(1).slice(1), ['style fill=red']);
+});
+
 await test('morph reads path data as SVG does', { skip }, () => {
   for (const [d, same] of [
     ['M0 0\n10 0\t10\r\n10', 'M0,0L10,0L10,10'],
