@@ -23,7 +23,11 @@ import {
   type ShapeSource,
   type StyleValues
 } from './js/helpers.ts';
-import toPath from './js/interpolatePath.ts';
+import toPath, {
+  compilePath,
+  interpolateCompiled,
+  type CompiledPath
+} from './js/interpolatePath.ts';
 
 export type {
   AttributeSet,
@@ -63,6 +67,8 @@ export interface MorphState {
   __fromPoints: Point[];
   /** Points of the end shape */
   __toPoints: Point[];
+  /** Both outlines prepared for drawing; `null` when they cannot be */
+  __plan: CompiledPath | null;
   /** Interpolator of the presentation values */
   style: InterpolatorFunction<StyleValues>;
 }
@@ -184,6 +190,7 @@ export const morph: TweenPlugin<MorphState, MorphValue> = {
     this.style = Interpolator(style1, style2);
     this.__fromPoints = isRings(a) ? [] : a;
     this.__toPoints = isRings(b) ? [] : b;
+    this.__plan = compilePath(this.__fromPoints, this.__toPoints);
     return this;
   },
   /**
@@ -200,9 +207,12 @@ export const morph: TweenPlugin<MorphState, MorphValue> = {
     _end: MorphValue,
     v: number
   ): void {
+    const plan = this.__plan;
     const d = this.__flubber
       ? this.__flubber(v)
-      : toPath(this.__fromPoints, this.__toPoints, v);
+      : plan
+        ? interpolateCompiled(plan, v)
+        : toPath(this.__fromPoints, this.__toPoints, v);
     const s = this.style(v);
     const node = this.__node;
     const nodeStyle = node.style as CSSStyleDeclaration &
