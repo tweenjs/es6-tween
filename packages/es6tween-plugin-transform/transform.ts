@@ -215,6 +215,22 @@ const originKeywords: ReadonlyMap<string, string> = new Map([
 ]);
 
 /**
+ * Reads one part of an origin.
+ *
+ * @param part - Number, or text such as `'10px'`, `'50%'` or `'left'`
+ * @returns Pixels as a number, percentages as text. Text that is no length is
+ * left to `getBBox`, which takes the centre
+ */
+const readPart = function (part: number | string): number | string {
+  if (typeof part !== 'string') {
+    return part;
+  }
+  const word = originKeywords.get(part) ?? part;
+  const pixels = parseFloat(word);
+  return word.indexOf('%') > -1 || pixels !== pixels ? word : pixels;
+};
+
+/**
  * Reads an origin written as text (`'left top'`, `'10px 50%'`) the way CSS
  * does: `top left` in either order, the centre for a missing part.
  *
@@ -231,13 +247,20 @@ const parseOrigin = function (origin: string): TransformOrigin {
     x = y;
     y = first;
   }
-  const read = function (word: string): number | string {
-    const part = originKeywords.get(word) ?? word;
-    const pixels = parseFloat(part);
-    // Text that is no length is left to `getBBox`, which takes the centre
-    return part.indexOf('%') > -1 || pixels !== pixels ? part : pixels;
-  };
-  return [read(x), read(y)];
+  return [readPart(x), readPart(y)];
+};
+
+/**
+ * Joins the tokens a string was split into: when the tweened object has an
+ * origin as well, the core prepares both for interpolation.
+ *
+ * @param value - Origin, or a part of one
+ * @returns The text for tokens, other values as they are
+ */
+const joined = function <V>(value: V): V | string {
+  return Array.isArray(value) && (value as { isString?: boolean }).isString
+    ? value.join('')
+    : value;
 };
 
 const defOrig: TransformOrigin = ['50%', '50%'];
@@ -269,23 +292,29 @@ export const transform: TweenPlugin<TransformState> = {
       ('perspective' in node.style || 'webkitPerspective' in node.style);
     this.pxSuffix = isSVG ? 0 : 'px';
     this.degSuffix = isSVG ? 0 : 'deg';
-    const origin: TransformOrigin | string | number =
-      this._valuesEnd.transformOrigin || defOrig;
+    // The end values belong to the caller, who may give them to more tweens:
+    // they are read and left as they are
+    const given: unknown = joined(this._valuesEnd.transformOrigin);
+    const isText = typeof given === 'string' || typeof given === 'number';
+    const origin = Array.isArray(given)
+      ? (given.map(joined) as TransformOrigin)
+      : given && isText
+        ? String(given)
+        : defOrig;
     this.cx = 0;
     this.cy = 0;
     if (node instanceof SVGGraphicsElement && isSVG) {
       this._bbox = {};
       const parts =
-        typeof origin === 'object' ? origin : parseOrigin(String(origin));
+        typeof origin === 'object' ? origin.map(readPart) : parseOrigin(origin);
       this.bbox = getBBox(node, this._bbox, parts[0], parts[1]);
       this.cx = this._bbox.x ?? 0;
       this.cy = this._bbox.y ?? 0;
     } else {
       // Text is CSS already
       node.style.transformOrigin =
-        typeof origin === 'object' ? origin.join(' ') : String(origin);
+        typeof origin === 'object' ? origin.join(' ') : origin;
     }
-    delete this._valuesEnd.transformOrigin;
 
     this.vals = this.object;
   },

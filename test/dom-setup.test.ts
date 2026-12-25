@@ -15,6 +15,7 @@ const skip =
 
 /** An HTML element with just the members the plug-in touches. */
 class StubElement {
+  nodeType = 1;
   style: Record<string, unknown> = {};
   writes: string[] = [];
   setAttribute(name: string, value: string): void {
@@ -82,5 +83,51 @@ await test('transform takes an origin as text', { skip }, () => {
       [undefined, cx, cy],
       origin
     );
+  }
+});
+
+await test('transform reads parts such as 10px in a list', { skip }, () => {
+  const cases: [unknown[], number, number][] = [
+    [['2px', '4px'], 5, 11],
+    [['2', 4], 5, 11],
+    [['0%', '100%'], 3, 27],
+    [['left', 'bottom'], 3, 27],
+    [['nonsense'], 8, 17]
+  ];
+  for (const [origin, cx, cy] of cases) {
+    assert.deepEqual(init(new StubSVG(), origin), [undefined, cx, cy]);
+  }
+  assert.deepEqual(init(new StubElement(), ['2px', 4]), ['2px 4', 0, 0]);
+  // From JSON it can be anything
+  for (const bad of [{}, { length: 1e13 }, true, null]) {
+    assert.deepEqual(init(new StubElement(), bad), ['50% 50%', 0, 0]);
+  }
+});
+
+await test('several tweens can share an end value transformOrigin', { skip }, async () => {
+  const { autoPlay, Tween } = (await import(
+    path.join(packages, 'es6-tween/dist/index.js')
+  )) as typeof import('../packages/es6-tween/src/index.ts');
+  autoPlay(false);
+  for (const [origin, from, expected] of [
+    ['10px 20px', '0px 0px', '10px 20px'],
+    [['10px', '20px'], ['0px', '0px'], '10px 20px'],
+    [[10, 20], [0, 0], '10 20']
+  ] as const) {
+    // With an origin of its own to start from, the core prepares both
+    for (const start of [{ x: 0 }, { x: 0, transformOrigin: from }]) {
+      const end = { transformOrigin: origin, x: 10, transform: 1 };
+      for (let i = 0; i < 2; i++) {
+        const node = new StubElement();
+        const values = { ...start, transform: 0 };
+        new Tween(node as unknown as Element, values)
+          .to(end, 10)
+          .start(0)
+          .update(5);
+        assert.equal(node.style.transformOrigin, expected);
+        assert.equal(node.style.transform, 'translate(5px,0px) ');
+      }
+      assert.ok('transformOrigin' in end);
+    }
   }
 });
