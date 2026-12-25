@@ -404,3 +404,18 @@ describe('options parsed from JSON', () => {
     assert.deepEqual({ ...object }, { toString: 5, x: 2.5 });
   });
 });
+
+describe('end values given to several tweens', () => {
+  test('lists are not changed and every tween gets its own start', () => {
+    const to = { x: [5, 10], s: Object.freeze(['5px', '10px']) };
+    const objects = [0, 4].map((x) => ({ x, s: `${x}px` }));
+    for (const object of objects) {
+      new Tween(object).to(to, 10).start(0);
+    }
+    update(5);
+    assert.deepEqual(objects, [{ x: 5, s: '5px' }, { x: 5, s: '5px' }]);
+    update(2.5);
+    assert.deepEqual(objects, [{ x: 2.5, s: '2.5px' }, { x: 4.5, s: '4.5px' }]);
+    assert.deepEqual(to, { x: [5, 10], s: ['5px', '10px'] });
+  });
+});

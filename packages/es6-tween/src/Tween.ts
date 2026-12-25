@@ -33,6 +33,7 @@ import {
   FRAME_MS,
   TOO_LONG_FRAME_MS,
   type TweenContainer,
+  type TweenList,
   type TweenRecord,
   type TweenValue
 } from './constants.ts';
@@ -1017,13 +1018,20 @@ class Tween<
           startBag[property] = start;
           if (Array.isArray(end)) {
             if (!Array.isArray(start)) {
-              end.unshift(start);
+              // A list of its own: the array belongs to the caller, who may
+              // give it to several tweens
+              const list: TweenList = [decomposeString(start)];
               for (let i = 0, len = end.length; i < len; i++) {
-                const item = end[i];
-                if (typeof item === 'string') {
-                  end[i] = decomposeString(item);
-                }
+                list.push(decomposeString(end[i]));
               }
+              if (end.isString) {
+                list.isString = true;
+              }
+              if (endBag === given) {
+                _valuesEnd = this._valuesEnd = safeCopy(given);
+                endBag = bag(_valuesEnd);
+              }
+              endBag[property] = list;
             } else {
               const source = bag(object)[property];
               if (
