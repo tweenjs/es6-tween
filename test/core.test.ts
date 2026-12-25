@@ -489,6 +489,26 @@ await test('now is a millisecond clock that never goes back', async () => {
   assert.ok(now() >= start);
 });
 
+await test('An element named process does not become the clock', async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'process')!;
+  // `<form id="process"><input name="hrtime"></form>`; an `<object>` as the
+  // field can be called in old browsers
+  const fields = [{ nodeType: 1 }, Object.assign(() => null, { nodeType: 1 })];
+  for (const process of [null, {}, ...fields.map((hrtime) => ({ hrtime }))]) {
+    Object.defineProperty(globalThis, 'process', {
+      value: process,
+      configurable: true
+    });
+    let time: unknown;
+    try {
+      time = (await load()).now();
+    } finally {
+      Object.defineProperty(globalThis, 'process', original);
+    }
+    assert.ok(Number.isFinite(time), String(time));
+  }
+});
+
 await test('Removed tickers are not kept in memory', async (t) => {
   setFlagsFromString('--expose-gc');
   const collect = runInNewContext('gc') as (() => void) | undefined;

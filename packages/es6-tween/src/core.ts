@@ -100,12 +100,14 @@ export interface TweenPlugin<S extends object = object, V = unknown> {
 const now: () => number = (function (): () => number {
   const process = root.process;
   const performance = root.performance;
+  const hrtime = process?.hrtime;
   if (
-    typeof process !== 'undefined' &&
-    process.hrtime !== undefined &&
-    (!process.versions || process.versions.electron === undefined)
+    // In a page `process` may be an element with that id, and `hrtime` a field
+    // in it. Some elements are callable in old browsers, hence `nodeType`.
+    typeof hrtime === 'function' &&
+    !('nodeType' in hrtime) &&
+    (!process?.versions || process.versions.electron === undefined)
   ) {
-    const hrtime = process.hrtime;
     return function (): number {
       const time = hrtime();
 
