@@ -346,7 +346,7 @@ await test('Render: transform families and default order', { skip }, () => {
 });
 
 await test('Render: custom transform order', { skip }, () => {
-  const order = ['rotate', 'translate', 'y', 'scaleZ', 'x'];
+  const order = Object.freeze(['rotate', 'translate', 'y', 'scaleZ', 'x']);
   assert.deepEqual(
     render(
       [
@@ -363,8 +363,10 @@ await test('Render: custom transform order', { skip }, () => {
         'scale3d(1,1,5) '
     ]
   );
-  // Quirk: a short order is completed in place, on the array of the caller
-  assert.equal(order.length, 16);
+  // Completed on a copy: the array of the caller, frozen here, stays as it is
+  const host = prepare([['x', 1]], { transformOrder: order });
+  assert.equal((host.transformOrder as string[]).length, 16);
+  assert.equal(order.length, 5);
 });
 
 await test('Render: custom order writes one scale, at its first name', { skip }, () => {

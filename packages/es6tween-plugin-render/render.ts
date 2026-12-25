@@ -678,12 +678,13 @@ const CSSPlugin: CSSRenderer = {
     const obj = Tween.object;
 
     if (transformOrder.length < defaultTransformOrder.length) {
+      // On a copy: the array belongs to the caller
       transformOrder = defaultTransformOrder.reduce(function (p, c) {
         if (p.indexOf(c) === -1) {
           p.push(c);
         }
         return p;
-      }, transformOrder);
+      }, transformOrder.slice());
     }
     this.transformOrder = transformOrder;
 
