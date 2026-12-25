@@ -163,8 +163,14 @@ export default class PlaybackPosition {
    * @returns This instance
    */
   addLabel(name: string, offset?: LabelOffset): this {
+    // A new name has nothing to be relative to itself, so a string offset such
+    // as `"intro+=200"` names the label it starts from
+    const value =
+      typeof offset === 'string' && this.labels.indexOf(name) === -1
+        ? this.parseLabel(offset) || 0
+        : this.parseLabel(name, offset);
     this.labels.push(name);
-    this.offsets.push(this.parseLabel(name, offset));
+    this.offsets.push(value);
     return this;
   }
 

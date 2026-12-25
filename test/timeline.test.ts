@@ -79,12 +79,14 @@ describe('PlaybackPosition', () => {
     p.setLabel('a', '+=5').setLabel('missing', 3);
     assert.deepEqual(p.labels, ['a']);
     assert.deepEqual(p.offsets, [105]);
-    // quirk: an offset relative to another label resolves to 0 in addLabel
     p.addLabel('b', 'a+=50');
-    assert.deepEqual(p.offsets, [105, 0]);
+    assert.deepEqual(p.offsets, [105, 155]);
     p.eraseLabel('a').eraseLabel('missing');
     assert.deepEqual(p.labels, ['b']);
-    assert.deepEqual(p.offsets, [0]);
+    assert.deepEqual(p.offsets, [155]);
+    // no label to start from, or no number: still 0
+    p.addLabel('c', '+=5').addLabel('d', 'b+=-5').addLabel('e', 'b');
+    assert.deepEqual(p.offsets, [155, 0, 0, 155]);
   });
 
   it('appends when the public offsets list is shorter than the labels', () => {
