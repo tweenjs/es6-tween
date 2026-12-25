@@ -17,12 +17,20 @@ export type ScrollFastValue = number | string | Element | null | undefined;
 
 /** What the plugin needs from, and keeps on, the tween. */
 export interface ScrollFastState {
-  /** Element that is translated; may carry its own `scrollX`/`scrollY` */
-  node: HTMLElement & { scrollX?: number; scrollY?: number };
-  /** Start offset in pixels */
+  /** Element that is translated */
+  node: HTMLElement;
+  /** Start position of `scrollY` in pixels */
   sfv: number;
-  /** Distance in pixels */
+  /** Distance of `scrollY` in pixels */
   efv: number;
+  /** Start position of `scrollX` in pixels */
+  sfvX?: number;
+  /** Distance of `scrollX` in pixels */
+  efvX?: number;
+  /** Current `scrollX` position */
+  atX?: number;
+  /** Current `scrollY` position */
+  atY?: number;
 }
 
 /**
@@ -60,8 +68,8 @@ if (isBrowser) {
  *
  * @param v - Pixels, element or selector
  * @param p - Scroll axis
- * @param n - Element whose own offset is the fallback
- * @returns Offset in pixels
+ * @param n - Translated element; positions of elements are relative to it
+ * @returns Position in pixels
  */
 const getOffset = function (
   v: ScrollFastValue,
@@ -72,11 +80,15 @@ const getOffset = function (
   const target: unknown = typeof v === 'string' ? Selector(v) : v;
   if (target !== undefined && target !== null) {
     if (target instanceof Element) {
-      return target.getBoundingClientRect()[side];
+      // Both rectangles move with the translation, their difference does not
+      return (
+        target.getBoundingClientRect()[side] - n.getBoundingClientRect()[side]
+      );
     }
     return Number(target);
   }
-  return n.getBoundingClientRect()[side];
+  // Nothing given: not scrolled
+  return 0;
 };
 
 /**
@@ -101,17 +113,44 @@ export const scrollFast: TweenPlugin<ScrollFastState, ScrollFastValue> = {
   init(start: ScrollFastValue, end: ScrollFastValue, prop: string): void {
     const node = this.node;
     const axis = prop as ScrollFastProperty;
-    this.sfv = getOffset(start, axis, node);
-    this.efv = getOffset(end, axis, node) - 8; // getBoundingClientRect `padding` on each side is 10px as default, but `1px` on each side tries to keep for smooth, so `(10 - 1) - 1`, the last `1px` means of outline pixel, this maybe inaccurate as it's not documented anywhere (FYI, as i'm not see), just finding of my research
-    this.efv = this.sfv - this.efv;
-    this.efv -= this.sfv;
+    const from = getOffset(start, axis, node);
+    const distance = getOffset(end, axis, node) - from;
+    if (axis === 'scrollX') {
+      this.sfvX = from;
+      this.efvX = distance;
+      this.atX = from;
+    } else {
+      this.sfv = from;
+      this.efv = distance;
+      this.atY = from;
+    }
   },
-  /** Applies the node's scroll offsets as a translation. */
-  update(): void {
-    const scrollX = this.node.scrollX;
-    const scrollY = this.node.scrollY;
-    const x = scrollX === undefined ? 0 : scrollX < 0 ? scrollX : -scrollX;
-    const y = scrollY === undefined ? 0 : scrollY < 0 ? scrollY : -scrollY;
+  /**
+   * Translates the node by the current position of both axes.
+   *
+   * @param _cv - Unused
+   * @param _sv - Unused
+   * @param _ev - Unused
+   * @param value - Eased progress
+   * @param _e - Unused
+   * @param prop - Scroll axis
+   */
+  update(
+    _cv: ScrollFastValue,
+    _sv: ScrollFastValue,
+    _ev: ScrollFastValue,
+    value: number,
+    _e: number,
+    prop: string
+  ): void {
+    if (prop === 'scrollX') {
+      this.atX = (this.sfvX as number) + (this.efvX as number) * value;
+    } else {
+      this.atY = this.sfv + this.efv * value;
+    }
+    // An axis that is not tweened stays at 0
+    const x = -(this.atX || 0);
+    const y = -(this.atY || 0);
     const style = this.node.style as CSSStyleDeclaration & StyleBag;
     style[transformProp] = is3D
       ? 'translate3d(' + x + 'px,' + y + 'px,0px)'
