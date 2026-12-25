@@ -209,6 +209,64 @@ const optionArg = (list: unknown[], index: number): unknown => {
   return value === undefined ? null : value;
 };
 
+/**
+ * What every object inherits, as a lookup table: a name found in here is
+ * neither an option nor an entry of an easing map.
+ */
+const inherited = Object.prototype as unknown as Record<string, unknown>;
+
+/**
+ * Tells whether a name found in an options object may name a method to call.
+ * `constructor`, `__defineGetter__`, `toString`, ... are functions on every
+ * object, but no options.
+ *
+ * @param name - Key of the options object
+ * @returns `false` for the names every object inherits
+ */
+const isOption = (name: string): boolean => {
+  // The documented options need no lookup, which is most of the cost
+  switch (name) {
+    case 'duration':
+    case 'delay':
+    case 'repeat':
+    case 'reverseDelay':
+    case 'yoyo':
+    case 'easing':
+    case 'interpolation':
+    case 'reverse':
+    case 'setMaxListener':
+    case 'on':
+    case 'once':
+    case 'chainedTweens':
+      return true;
+    default:
+      return inherited[name] === undefined;
+  }
+};
+
+/**
+ * Picks the easing of one property from a per-property map.
+ *
+ * @param map - Easing map; options parsed from JSON can hold anything here
+ * @param property - Property being animated
+ * @returns The function the map holds for the property, else the linear
+ * easing; never a method every object inherits, such as `toString`
+ */
+const easingOf = (map: EasingInput | null, property: string): EasingFunction => {
+  const easing = map
+    ? (map as unknown as Record<string, unknown>)[property]
+    : undefined;
+  if (
+    typeof easing !== 'function' ||
+    // `valueOf` is the shortest name of a method every object inherits; the
+    // length spares most properties a second lookup in every frame
+    (property.length >= 7 && easing === inherited[property])
+  ) {
+    return defaultEasing;
+  }
+  return easing as EasingFunction;
+};
+
 /** A node that is certainly a node: it carries a `nodeType`. */
 interface DomNode extends TweenNode {
   nodeType: number;
@@ -495,6 +553,11 @@ class Tween<
   ): this;
   on(event: string, callback: AnyListener): this;
   on(event: string, callback: (...args: never) => unknown): this {
+    // Options parsed from JSON get here with any value, and one that cannot be
+    // called would throw in every frame, before the tweens behind it are updated
+    if (typeof callback !== 'function') {
+      return this;
+    }
     const { _maxListener } = this;
     const slots = this._slots(event);
     for (let i = 0; i < _maxListener; i++) {
@@ -524,6 +587,10 @@ class Tween<
   ): this;
   once(event: string, callback: AnyListener): this;
   once(event: string, callback: (...args: never) => unknown): this {
+    // As in `on`: a listener that cannot be called would throw when it fires
+    if (typeof callback !== 'function') {
+      return this;
+    }
     const { _maxListener } = this;
     const slots = this._slots(event);
     const listener = erase(callback);
@@ -848,7 +915,7 @@ class Tween<
       const methods = this as unknown as Record<string, unknown>;
       for (const prop in duration) {
         const method = methods[prop];
-        if (typeof method === 'function') {
+        if (typeof method === 'function' && isOption(prop)) {
           const option = duration[prop];
           if (Array.isArray(option)) {
             const list: unknown[] = option;
@@ -1365,7 +1432,7 @@ class Tween<
         const propertyEasing =
           typeof currentEasing === 'function'
             ? currentEasing
-            : currentEasing[property] || defaultEasing;
+            : easingOf(currentEasing, property);
         const value = propertyEasing(elapsed);
 
         if (typeof end === 'number') {

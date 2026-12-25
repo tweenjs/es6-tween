@@ -361,3 +361,46 @@ describe('keys that lead to a prototype or class', () => {
     assert.equal(JSON.stringify(to), PROTO_LIST);
   });
 });
+
+describe('options parsed from JSON', () => {
+  test('never call what every object inherits', () => {
+    const names = Object.getOwnPropertyNames(Object.prototype);
+    for (const name of names.filter((n) => n !== '__proto__')) {
+      const tween = new Tween({ x: 0 });
+      // An own method cannot be told apart here, so watch the inherited one
+      let called = false;
+      Object.defineProperty(tween, name, { value: () => (called = true) });
+      tween.to({ x: 1 }, { [name]: ['x', 'y'], duration: 7 });
+      assert.equal(called, false, name);
+      assert.equal(tween._duration, 7);
+    }
+  });
+
+  test('cannot stop the tweens behind them', () => {
+    for (const json of [
+      '{"constructor":1}',
+      '{"__defineGetter__":["x","y"]}',
+      '{"on":["update","x"]}',
+      '{"once":["update",1]}',
+      '{"easing":{"x":1}}',
+      '{"easing":null}'
+    ]) {
+      const first = { x: 0 };
+      const other = { x: 0 };
+      const options = JSON.parse(json) as TweenOptions;
+      new Tween(first).to({ x: 1000 }, options).start(0);
+      new Tween(other).to({ x: 10 }, 10).start(0);
+      update(5);
+      assert.deepEqual([first.x, other.x], [5, 5], json);
+      removeAll();
+    }
+  });
+
+  test('easing maps are read without inherited methods', () => {
+    const object = { toString: 0, x: 0 } as unknown as Record<string, number>;
+    const easing = { x: (k: number) => k * k };
+    new Tween(object).to({ toString: 10, x: 10 }, 10).easing(easing).start(0);
+    update(5);
+    assert.deepEqual({ ...object }, { toString: 5, x: 2.5 });
+  });
+});
